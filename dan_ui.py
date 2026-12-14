@@ -1,5 +1,6 @@
 """Qt windows and the desktop orb interface."""
 
+import ctypes
 import importlib.util
 import queue
 import re
@@ -2872,6 +2873,12 @@ class Dog(QWidget):
 
         self.state = "idle"      # idle, listening, think, happy, dance, sleep
         self.listening_since = 0.0
+        self.animate_coin = True
+        if sys.platform == "win32":
+            enabled = ctypes.c_int(1)
+            # SPI_GETCLIENTAREAANIMATION is the Windows Animation effects preference.
+            if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(enabled), 0):
+                self.animate_coin = bool(enabled.value)
         self.bubble = ""
         self.bubble_until = 0
         self.talk_until = 0
@@ -4427,16 +4434,22 @@ class Dog(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         if not self.core.isNull():
-            diameter = self.AV
-            if self.state == "listening":
-                elapsed = time.monotonic() - self.listening_since
-                pulse = (1 - math.cos(math.tau * elapsed / 1.4)) / 2
-                diameter = round(diameter * (1 + 0.06 * pulse))
-            size = self.core.size().scaled(diameter, diameter, Qt.KeepAspectRatio)
+            size = self.core.size().scaled(self.AV, self.AV, Qt.KeepAspectRatio)
+            width = size.width()
             cx = self.WIN_W / 2
             cy = self.BUB_H + 108
-            rect = QRectF(cx - size.width() / 2, cy - size.height() / 2,
-                          size.width(), size.height())
+            if self.state == "listening" and self.animate_coin:
+                elapsed = time.monotonic() - self.listening_since
+                flip_duration = 0.72
+                if elapsed < flip_duration:
+                    progress = elapsed / flip_duration
+                    turn = progress * progress * (3 - 2 * progress)
+                    width *= max(0.10, abs(math.cos(math.tau * turn)))
+                    cy -= 11 * math.sin(math.pi * progress) ** 2
+                else:
+                    hover_elapsed = elapsed - flip_duration
+                    cy -= 2.5 * (1 - math.cos(math.tau * hover_elapsed / 1.8))
+            rect = QRectF(cx - width / 2, cy - size.height() / 2, width, size.height())
             p.drawPixmap(rect, self.core, QRectF(self.core.rect()))
         if self.file_motion is not None:
             p.setPen(QColor(95, 227, 240, 230))
