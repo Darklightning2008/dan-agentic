@@ -100,7 +100,7 @@ Workflows run locally in Jarvis and do not require an n8n account or n8n API. Th
 | Move an item to Recycle Bin | “Delete the file report from Desktop” / “Trash folder old notes from Downloads” | Jarvis asks for confirmation before moving a matched item. |
 | Count Desktop files | “How many files are on my Desktop?” | Includes files in subfolders, within the scan limit. |
 | Find/open newest download | “Find and open the most recently downloaded file” | Opens safe document/media types; for unsupported or executable types it opens the containing folder instead. |
-| Summarize a Desktop file | “Summarize report.pdf” / “Read notes.txt on my Desktop” / “Describe photo.png” | Supports bounded text/Office content and images listed in `jarvis_files.py`; requires an AI key. Only the chosen file content is sent for that requested summary. |
+| Summarize a Desktop file | “Summarize report.pdf” / “Read notes.txt on my Desktop” / “Describe photo.png” | Supports bounded text/Office content and images listed in `dan_files.py`; requires an AI key. Only the chosen file content is sent for that requested summary. |
 | Convert documents to Markdown | “Convert resume from Downloads” / “Convert the latest PDF” / “Convert the last 4 Word files” | Converts PDF and DOCX files to `.md`. The menu action lets you pick files. |
 
 ## Screen and computer controls

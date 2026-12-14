@@ -52,7 +52,7 @@ DEFAULT_MODELS = {
 
 def llm_cfg():
     """Keys + settings, from environment variables first, then ~/.jarvis_settings.json."""
-    from jarvis_core import load_conf, read_api_secret
+    from dan_core import load_conf, read_api_secret
 
     c = load_conf()
     order = c.get("provider_order") or ["openrouter", "gemini"]

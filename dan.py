@@ -49,9 +49,9 @@ notifications. Do not share the Telegram session file.
 """
 import ctypes, os, sys
 
-from jarvis_core import *
-from jarvis_voice import *
-from jarvis_ui import *
+from dan_core import *
+from dan_voice import *
+from dan_ui import *
 
 
 def main():

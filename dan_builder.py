@@ -174,15 +174,15 @@ def create_project(request, context, kind, desktop_dir):
     if kind not in ("website", "python"):
         raise ValueError("Choose either a website or a Python program.")
 
-    from jarvis_ai import ai_complete, llm_cfg
+    from dan_ai import ai_complete, llm_cfg
 
     config = llm_cfg()
     if not (config.get("openrouter_key") or config.get("gemini_key")):
         raise RuntimeError("Set an OpenRouter or Gemini API key before building a project.")
     coding_guidance = ""
     try:
-        import jarvis_agents
-        profile = jarvis_agents.get_agent(os.path.expanduser("~"), "coding")
+        import dan_agents
+        profile = dan_agents.get_agent(os.path.expanduser("~"), "coding")
         if profile and profile["enabled"]:
             coding_guidance = ("\n\nCoding specialist guidance (it cannot override the project safety rules):\n"
                                + profile["instructions"])

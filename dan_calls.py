@@ -11,7 +11,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from jarvis_core import QObject, Signal, load_conf, update_conf
+from dan_core import QObject, Signal, load_conf, update_conf
 
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
@@ -49,7 +49,7 @@ def summarize_transcript(transcript, max_sentences=4):
 
 
 def _transcribe_local(audio_path):
-    from jarvis_voice import Voice
+    from dan_voice import Voice
 
     if Voice.whisper is None:
         if Voice.whisper_loading:

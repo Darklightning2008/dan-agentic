@@ -27,14 +27,14 @@ def validate_base_url(value):
 
 
 def connection_settings():
-    from jarvis_core import load_conf, read_api_secret
+    from dan_core import load_conf, read_api_secret
 
     base_url = validate_base_url(load_conf().get("n8n_url", "")) if load_conf().get("n8n_url") else ""
     return base_url, read_api_secret("n8n_api_key")
 
 
 def save_connection(base_url, api_key=None):
-    from jarvis_core import store_api_secret, update_conf
+    from dan_core import store_api_secret, update_conf
 
     base_url = validate_base_url(base_url)
     update_conf(n8n_url=base_url)
@@ -229,7 +229,7 @@ def draft_workflow(request):
     request = request.strip()
     if not request or len(request) > 5000:
         raise ValueError("Describe the workflow in up to 5,000 characters.")
-    from jarvis_ai import ai_complete, llm_cfg
+    from dan_ai import ai_complete, llm_cfg
 
     config = llm_cfg()
     if not (config.get("openrouter_key") or config.get("gemini_key")):

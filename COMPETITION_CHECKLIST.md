@@ -6,7 +6,7 @@ Keep an item open until it has verification evidence. Existing code below is a s
 
 - [ ] Autonomous goal understanding and planning — start with a typed request that needs clarification and produces a reviewable plan.
 - [ ] Multi-step tool execution — reuse the workflow graph runner. The baseline smoke test verified a manual trigger, input substitution, notification, and saved history.
-- [ ] Multi-agent delegation and coordination — build on specialist routing in jarvis_agents.py and verify a handoff with shared context.
+- [ ] Multi-agent delegation and coordination — build on specialist routing in dan_agents.py and verify a handoff with shared context.
 - [ ] Result verification and self-correction — compare outputs with acceptance criteria and report corrections.
 - [ ] Automatic replanning after failure — preserve completed steps, bound retries, and obtain approval for newly proposed sensitive actions.
 - [ ] Live execution progress and task cancellation — publish step states and verify cancellation reaches running work.

@@ -162,7 +162,7 @@ def run_agent(home, agent_id, request, context=""):
         raise ValueError("Describe the agent task in up to 5,000 characters.")
     if len(context) > MAX_CONTEXT:
         context = context[:MAX_CONTEXT] + "\n[Context excerpt truncated]"
-    from jarvis_ai import ai_complete, llm_cfg
+    from dan_ai import ai_complete, llm_cfg
 
     config = llm_cfg()
     if not (config.get("openrouter_key") or config.get("gemini_key") or config.get("ollama_enabled")):
@@ -178,8 +178,8 @@ def run_agent(home, agent_id, request, context=""):
 def route_context(skills_dir=None, limit=12):
     """Build a short catalog so the router can use installed skills by relevance."""
     try:
-        import jarvis_coding
-        skills = jarvis_coding.list_skills(skills_dir)
+        import dan_coding
+        skills = dan_coding.list_skills(skills_dir)
     except (ImportError, OSError):
         return ""
     rows = []
@@ -192,8 +192,8 @@ def route_context(skills_dir=None, limit=12):
 def relevant_skill_ids(text, skills_dir=None, limit=3):
     """Pick installed skills with clear keyword relevance; empty means no skill applies."""
     try:
-        import jarvis_coding
-        skills = jarvis_coding.list_skills(skills_dir)
+        import dan_coding
+        skills = dan_coding.list_skills(skills_dir)
     except (ImportError, OSError):
         return []
     words = set(re.findall(r"[a-z0-9+#.-]{3,}", (text or "").casefold()))

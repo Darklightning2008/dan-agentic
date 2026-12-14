@@ -8,7 +8,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from jarvis_core import (
+from dan_core import (
     ACC1,
     ACC2,
     ACC3,
@@ -89,7 +89,7 @@ from jarvis_core import (
     update_conf,
 )
 
-from jarvis_voice import (
+from dan_voice import (
     Voice,
     alarm,
     ping,
@@ -101,18 +101,18 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QPlainTextEdit, QSizePoli
                                QProgressBar, QCheckBox)
 from PySide6.QtGui import QAction
 from PySide6.QtGui import QImage
-from jarvis_builder import create_project, save_code_artifact
-import jarvis_workflows
-import jarvis_agents
-import jarvis_learning
-import jarvis_installer
-import jarvis_coding
-import jarvis_calls
-import jarvis_phone
-import jarvis_telegram
-import jarvis_gmail
-import jarvis_n8n
-import jarvis_hologram
+from dan_builder import create_project, save_code_artifact
+import dan_workflows
+import dan_agents
+import dan_learning
+import dan_installer
+import dan_coding
+import dan_calls
+import dan_phone
+import dan_telegram
+import dan_gmail
+import dan_n8n
+import dan_hologram
 import webbrowser
 
 def style_menu(m):
@@ -528,7 +528,7 @@ class CodingAssistantWindow(Panel):
         agent_row = QHBoxLayout()
         agent_row.addWidget(QLabel("Coding specialist"))
         self.agent_choice = QComboBox()
-        active_agents = [agent for agent in jarvis_agents.load_agents(_HOME) if agent["enabled"]]
+        active_agents = [agent for agent in dan_agents.load_agents(_HOME) if agent["enabled"]]
         for agent in active_agents:
             self.agent_choice.addItem(agent["name"], agent["id"])
         coding_index = self.agent_choice.findData("coding")
@@ -600,7 +600,7 @@ class CodingAssistantWindow(Panel):
             self.proposal = None
             self.apply_button.setEnabled(False)
             self.diff.clear()
-            language = jarvis_coding.language_for_path(path)
+            language = dan_coding.language_for_path(path)
             self.status.setText(f"Detected language: {language}")
 
     def _choose_context_folder(self):
@@ -617,7 +617,7 @@ class CodingAssistantWindow(Panel):
                 if self.skills.item(index).checkState() == Qt.Checked
             }
         self.skills.clear()
-        for skill in jarvis_coding.list_skills():
+        for skill in dan_coding.list_skills():
             item = QListWidgetItem(skill["name"])
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked if skill["id"] in checked_ids else Qt.Unchecked)
@@ -649,7 +649,7 @@ class CodingAssistantWindow(Panel):
         self._set_busy("Preparing to check the GitHub repository…")
         def install():
             try:
-                result = jarvis_coding.install_skill_from_github(
+                result = dan_coding.install_skill_from_github(
                     url, progress=self.signals.progress.emit)
                 self.signals.finished.emit("skill", result)
             except Exception as error:
@@ -677,7 +677,7 @@ class CodingAssistantWindow(Panel):
         self._set_busy("Reading the file and preparing a proposed diff…")
         def generate():
             try:
-                result = jarvis_coding.generate_edit(path, request, skill_ids, context_dir, agent_id)
+                result = dan_coding.generate_edit(path, request, skill_ids, context_dir, agent_id)
                 self.signals.finished.emit("proposal", result)
             except Exception as error:
                 self.signals.finished.emit("error", error)
@@ -726,13 +726,13 @@ class CodingAssistantWindow(Panel):
         if box.exec() != QMessageBox.Yes:
             return
         try:
-            record = jarvis_coding.apply_edit(self.proposal)
+            record = dan_coding.apply_edit(self.proposal)
             self._finished("applied", record)
         except Exception as error:
             self._finished("error", str(error))
 
     def _rollback_latest(self):
-        records = jarvis_coding.edit_history()
+        records = dan_coding.edit_history()
         record = next((row for row in records if not row.get("rolled_back")), None)
         if not record:
             self.status.setText("There are no edits available to roll back.")
@@ -747,7 +747,7 @@ class CodingAssistantWindow(Panel):
         if box.exec() != QMessageBox.Yes:
             return
         try:
-            jarvis_coding.rollback_edit(record["id"])
+            dan_coding.rollback_edit(record["id"])
             self.status.setText("Restored the saved version of " + os.path.basename(record["path"]) + ".")
         except Exception as error:
             self.status.setText("Rollback stopped: " + str(error))
@@ -775,7 +775,7 @@ class AgentManagerWindow(Panel):
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
         self.dog = dog
-        self.agents = jarvis_agents.load_agents(_HOME)
+        self.agents = dan_agents.load_agents(_HOME)
         self.agent_id = None
         self.busy = False
         self.signals = AgentManagerSignals()
@@ -852,7 +852,7 @@ class AgentManagerWindow(Panel):
         self._refresh_list()
 
     def _refresh_list(self, select_id=None):
-        self.agents = jarvis_agents.load_agents(_HOME)
+        self.agents = dan_agents.load_agents(_HOME)
         self.agent_list.blockSignals(True)
         self.agent_list.clear()
         selected_row = 0
@@ -899,7 +899,7 @@ class AgentManagerWindow(Panel):
             self.status.setText("Give this agent a name first.")
             return
         existing = next((agent for agent in self.agents if agent["id"] == self.agent_id), None)
-        agent_id = self.agent_id or jarvis_agents.new_agent_id(name)
+        agent_id = self.agent_id or dan_agents.new_agent_id(name)
         if not existing:
             base, suffix = agent_id, 2
             while any(agent["id"] == agent_id for agent in self.agents):
@@ -914,7 +914,7 @@ class AgentManagerWindow(Panel):
         updated = [agent for agent in self.agents if agent["id"] != agent_id]
         updated.append(candidate)
         try:
-            self.agents = jarvis_agents.save_agents(_HOME, updated)
+            self.agents = dan_agents.save_agents(_HOME, updated)
         except (ValueError, OSError) as error:
             self.status.setText("Couldn't save this agent: " + str(error))
             return
@@ -928,7 +928,7 @@ class AgentManagerWindow(Panel):
             return
         updated = [item for item in self.agents if item["id"] != self.agent_id]
         try:
-            jarvis_agents.save_agents(_HOME, updated)
+            dan_agents.save_agents(_HOME, updated)
         except (ValueError, OSError) as error:
             self.status.setText("Couldn't delete this agent: " + str(error))
             return
@@ -950,7 +950,7 @@ class AgentManagerWindow(Panel):
         agent_id = self.agent_id
         def run():
             try:
-                value = jarvis_agents.run_agent(_HOME, agent_id, request)
+                value = dan_agents.run_agent(_HOME, agent_id, request)
                 self.signals.finished.emit("result", value)
             except Exception as error:
                 self.signals.finished.emit("error", str(error))
@@ -986,7 +986,7 @@ class WorkflowBuilderWindow(Panel):
     def __init__(self, dog):
         super().__init__("WORKFLOW BUILDER", (700, 620), "workflow_builder")
         self.dog = dog
-        self.workflows = jarvis_workflows.load_workflows(_HOME)
+        self.workflows = dan_workflows.load_workflows(_HOME)
         self.steps = []
         self.signals = WorkflowSignals()
         self.busy = False
@@ -1072,7 +1072,7 @@ class WorkflowBuilderWindow(Panel):
         self.nodes.clear()
         self.nodes.addItem("▶  Manual start")
         for step in self.steps:
-            self.nodes.addItem("↓  " + jarvis_workflows.describe_step(step))
+            self.nodes.addItem("↓  " + dan_workflows.describe_step(step))
 
     def _generate(self):
         if self.busy or not self.request.toPlainText().strip():
@@ -1084,7 +1084,7 @@ class WorkflowBuilderWindow(Panel):
         self.status.setText("Drafting workflow steps...")
         def task():
             try:
-                draft = jarvis_workflows.generate_workflow(request)
+                draft = dan_workflows.generate_workflow(request)
             except Exception as error:
                 draft = {"error": str(error)}
             self.signals.generated.emit(draft)
@@ -1118,7 +1118,7 @@ class WorkflowBuilderWindow(Panel):
         if not ok:
             return
         try:
-            self.steps = jarvis_workflows.validate_workflow({"name": "Draft", "steps": self.steps + [step]})["steps"]
+            self.steps = dan_workflows.validate_workflow({"name": "Draft", "steps": self.steps + [step]})["steps"]
         except ValueError as error:
             self.status.setText(str(error))
             return
@@ -1141,7 +1141,7 @@ class WorkflowBuilderWindow(Panel):
 
     def _save(self):
         try:
-            workflow = jarvis_workflows.validate_workflow({"name": self.name.text(), "steps": self.steps})
+            workflow = dan_workflows.validate_workflow({"name": self.name.text(), "steps": self.steps})
             match = next((i for i, old in enumerate(self.workflows)
                           if old["name"].casefold() == workflow["name"].casefold()), None)
             if match is None:
@@ -1149,7 +1149,7 @@ class WorkflowBuilderWindow(Panel):
                 match = len(self.workflows) - 1
             else:
                 self.workflows[match] = workflow
-            self.workflows = jarvis_workflows.save_workflows(_HOME, self.workflows)
+            self.workflows = dan_workflows.save_workflows(_HOME, self.workflows)
             self._refresh_saved(match)
             self.status.setText(f"Saved '{workflow['name']}'.")
         except (ValueError, OSError) as error:
@@ -1160,14 +1160,14 @@ class WorkflowBuilderWindow(Panel):
             self.status.setText("Wait for the current workflow task to finish.")
             return
         try:
-            workflow = jarvis_workflows.validate_workflow({"name": self.name.text(), "steps": self.steps})
+            workflow = dan_workflows.validate_workflow({"name": self.name.text(), "steps": self.steps})
         except ValueError as error:
             self.status.setText(str(error))
             return
         if not workflow["steps"]:
             self.status.setText("Add at least one step before running.")
             return
-        details = "\n".join(f"{i}. {jarvis_workflows.describe_step(step)}"
+        details = "\n".join(f"{i}. {dan_workflows.describe_step(step)}"
                             for i, step in enumerate(workflow["steps"], 1))
         box = QMessageBox(self)
         box.setWindowTitle("Review workflow run")
@@ -1187,7 +1187,7 @@ class WorkflowBuilderWindow(Panel):
             self.signals.notification.emit(message)
         def task():
             try:
-                jarvis_workflows.run_workflow(workflow, special_dir("desktop"), notify)
+                dan_workflows.run_workflow(workflow, special_dir("desktop"), notify)
                 result = f"Workflow '{workflow['name']}' finished."
             except Exception as error:
                 result = "Workflow stopped: " + str(error)
@@ -1269,7 +1269,7 @@ class WorkflowCanvas(QGraphicsView):
             title.setPos(12, 8)
             title.setTextWidth(width - 24)
             title.setAcceptedMouseButtons(Qt.NoButton)
-            detail = QGraphicsTextItem(jarvis_workflows.node_description(node), card)
+            detail = QGraphicsTextItem(dan_workflows.node_description(node), card)
             detail.setDefaultTextColor(QColor(167, 181, 207))
             detail.setFont(QFont("Segoe UI", 8))
             detail.setPos(12, 39)
@@ -1324,8 +1324,8 @@ class GraphWorkflowBuilderWindow(Panel):
     def __init__(self, dog):
         super().__init__("WORKFLOW AUTOMATIONS", (980, 850), "workflow_graph")
         self.dog = dog
-        self.workflows = jarvis_workflows.load_workflows(_HOME)
-        self.workflow = jarvis_workflows.new_workflow()
+        self.workflows = dan_workflows.load_workflows(_HOME)
+        self.workflow = dan_workflows.new_workflow()
         self.busy = False
         self.signals = WorkflowRuntimeSignals()
         self.signals.drafted.connect(self._drafted)
@@ -1429,7 +1429,7 @@ class GraphWorkflowBuilderWindow(Panel):
         self.status.setText("Drafting a workflow graph...")
         def task():
             try:
-                draft = jarvis_workflows.generate_workflow(request)
+                draft = dan_workflows.generate_workflow(request)
             except Exception as error:
                 draft = {"error": str(error)}
             self.signals.drafted.emit(draft)
@@ -1462,11 +1462,11 @@ class GraphWorkflowBuilderWindow(Panel):
     def _load(self, index):
         workflow_id = self.saved.itemData(index)
         if not workflow_id:
-            self.workflow = jarvis_workflows.new_workflow()
+            self.workflow = dan_workflows.new_workflow()
             self.name.setText(self.workflow["name"])
         else:
             self.workflow = next((dict(item) for item in self.workflows if item["id"] == workflow_id),
-                                 jarvis_workflows.new_workflow())
+                                 dan_workflows.new_workflow())
             self.workflow["nodes"] = [dict(node) for node in self.workflow["nodes"]]
             self.workflow["edges"] = [dict(edge) for edge in self.workflow["edges"]]
             self.name.setText(self.workflow["name"])
@@ -1475,7 +1475,7 @@ class GraphWorkflowBuilderWindow(Panel):
 
     def _render(self, selected=None):
         self.workflow["name"] = self.name.text().strip() or self.workflow.get("name", "New workflow")
-        trigger = next(node for node in self.workflow["nodes"] if node["type"] in jarvis_workflows.TRIGGER_TYPES)
+        trigger = next(node for node in self.workflow["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES)
         trigger_index = self.trigger_kind.findData(trigger["type"])
         self.trigger_kind.setCurrentIndex(max(0, trigger_index))
         self.activation.setText("Disable automation" if self.workflow["enabled"] else "Enable automation")
@@ -1497,7 +1497,7 @@ class GraphWorkflowBuilderWindow(Panel):
     def _select_node(self, node_id):
         node = next((item for item in self.workflow["nodes"] if item["id"] == node_id), None)
         if node:
-            self.status.setText(node["label"] + " · " + jarvis_workflows.node_description(node))
+            self.status.setText(node["label"] + " · " + dan_workflows.node_description(node))
 
     def _configure(self, node):
         kind, cfg = node["type"], dict(node["config"])
@@ -1573,7 +1573,7 @@ class GraphWorkflowBuilderWindow(Panel):
                 except json.JSONDecodeError:
                     self.status.setText("HTTP request body must be valid JSON.")
                     return None
-            credential_names = ["(No credential)"] + jarvis_workflows.credential_names(_HOME)
+            credential_names = ["(No credential)"] + dan_workflows.credential_names(_HOME)
             current = cfg.get("credential") or "(No credential)"
             credential, ok = QInputDialog.getItem(self, "HTTP request", "Bearer token:", credential_names,
                                                   max(0, credential_names.index(current) if current in credential_names else 0), False)
@@ -1582,7 +1582,7 @@ class GraphWorkflowBuilderWindow(Panel):
             return {"method": method, "url": url, "body": body,
                     "credential": "" if credential == "(No credential)" else credential}
         if kind == "ai_agent":
-            available = [agent for agent in jarvis_agents.load_agents(_HOME) if agent["enabled"]]
+            available = [agent for agent in dan_agents.load_agents(_HOME) if agent["enabled"]]
             labels = ["General workflow agent"] + [f"{agent['name']} · {agent['id']}" for agent in available]
             current_id = cfg.get("agent_id", "")
             current = next((index + 1 for index, agent in enumerate(available)
@@ -1602,7 +1602,7 @@ class GraphWorkflowBuilderWindow(Panel):
         return None
 
     def _set_trigger(self):
-        trigger = next(node for node in self.workflow["nodes"] if node["type"] in jarvis_workflows.TRIGGER_TYPES)
+        trigger = next(node for node in self.workflow["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES)
         kind = self.trigger_kind.currentData()
         if kind == trigger["type"]:
             return self._configure_node_by_id(trigger["id"])
@@ -1620,7 +1620,7 @@ class GraphWorkflowBuilderWindow(Panel):
 
     def _add_node(self):
         kind = self.add_type.currentData()
-        node = jarvis_workflows.node_default(kind)
+        node = dan_workflows.node_default(kind)
         node["position"] = [max(n["position"][0] for n in self.workflow["nodes"]) + 260, 120]
         config = self._configure(node)
         if config is None:
@@ -1628,7 +1628,7 @@ class GraphWorkflowBuilderWindow(Panel):
         node["config"] = config
         self.workflow["nodes"].append(node)
         try:
-            self.workflow = jarvis_workflows.validate_workflow(self.workflow)
+            self.workflow = dan_workflows.validate_workflow(self.workflow)
         except ValueError as error:
             self.workflow["nodes"].pop()
             self.status.setText(str(error))
@@ -1645,7 +1645,7 @@ class GraphWorkflowBuilderWindow(Panel):
             return
         node["config"] = config
         try:
-            self.workflow = jarvis_workflows.validate_workflow(self.workflow)
+            self.workflow = dan_workflows.validate_workflow(self.workflow)
         except ValueError as error:
             node["config"] = previous_config
             self.status.setText(str(error))
@@ -1681,7 +1681,7 @@ class GraphWorkflowBuilderWindow(Panel):
                 return
         self.workflow["edges"].append({"from": source_id, "to": target["id"], "port": port})
         try:
-            self.workflow = jarvis_workflows.validate_workflow(self.workflow)
+            self.workflow = dan_workflows.validate_workflow(self.workflow)
         except ValueError as error:
             self.workflow["edges"].pop()
             self.status.setText(str(error))
@@ -1694,7 +1694,7 @@ class GraphWorkflowBuilderWindow(Panel):
             self.status.setText("Select a node on the canvas first.")
             return
         node = next(item for item in self.workflow["nodes"] if item["id"] == node_id)
-        if node["type"] in jarvis_workflows.TRIGGER_TYPES:
+        if node["type"] in dan_workflows.TRIGGER_TYPES:
             self.status.setText("Choose a different trigger instead of removing the trigger node.")
             return
         self.workflow["nodes"] = [item for item in self.workflow["nodes"] if item["id"] != node_id]
@@ -1708,7 +1708,7 @@ class GraphWorkflowBuilderWindow(Panel):
         index = self.saved.currentIndex()
         selected_id = self.saved.itemData(index)
         try:
-            workflow = jarvis_workflows.validate_workflow(self.workflow)
+            workflow = dan_workflows.validate_workflow(self.workflow)
             match = next((i for i, old in enumerate(self.workflows)
                           if old["id"] == selected_id or old["name"].casefold() == workflow["name"].casefold()), None)
             if match is None:
@@ -1716,7 +1716,7 @@ class GraphWorkflowBuilderWindow(Panel):
             else:
                 workflow["id"] = self.workflows[match]["id"]
                 self.workflows[match] = workflow
-            self.workflows = jarvis_workflows.save_workflows(_HOME, self.workflows)
+            self.workflows = dan_workflows.save_workflows(_HOME, self.workflows)
             self.workflow = workflow
             self._refresh_saved(workflow["id"])
             self.status.setText(f"Saved '{workflow['name']}'.")
@@ -1727,7 +1727,7 @@ class GraphWorkflowBuilderWindow(Panel):
             return False
 
     def _toggle_enabled(self):
-        trigger = next(node for node in self.workflow["nodes"] if node["type"] in jarvis_workflows.TRIGGER_TYPES)
+        trigger = next(node for node in self.workflow["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES)
         if trigger["type"] == "manual_trigger":
             return
         if self.workflow["enabled"]:
@@ -1737,7 +1737,7 @@ class GraphWorkflowBuilderWindow(Panel):
             else:
                 self.workflow["enabled"] = True
             return
-        details = "\n".join(jarvis_workflows.node_description(node) for node in self.workflow["nodes"])
+        details = "\n".join(dan_workflows.node_description(node) for node in self.workflow["nodes"])
         box = QMessageBox(self)
         box.setWindowTitle("Enable automation")
         box.setIcon(QMessageBox.Warning)
@@ -1767,7 +1767,7 @@ class GraphWorkflowBuilderWindow(Panel):
         if not ok or not secret:
             return
         try:
-            jarvis_workflows.save_credential(_HOME, name, secret)
+            dan_workflows.save_credential(_HOME, name, secret)
             self.status.setText(f"Credential '{name.strip()}' saved in Jarvis's OS secret store. It won't be sent to the AI model.")
         except (ValueError, OSError, RuntimeError) as error:
             self.status.setText(str(error))
@@ -1779,11 +1779,11 @@ class GraphWorkflowBuilderWindow(Panel):
         self._capture_positions()
         self.workflow["name"] = self.name.text().strip()
         try:
-            workflow = jarvis_workflows.validate_workflow(self.workflow)
+            workflow = dan_workflows.validate_workflow(self.workflow)
         except ValueError as error:
             self.status.setText(str(error))
             return
-        details = "\n".join(f"{node['label']}: {jarvis_workflows.node_description(node)}"
+        details = "\n".join(f"{node['label']}: {dan_workflows.node_description(node)}"
                             for node in workflow["nodes"])
         box = QMessageBox(self)
         box.setWindowTitle("Review workflow run")
@@ -1805,7 +1805,7 @@ class GraphWorkflowBuilderWindow(Panel):
     def _refresh_history(self):
         self.history.clear()
         workflow_id = self.workflow.get("id")
-        for execution in jarvis_workflows.execution_history(_HOME, workflow_id, 20):
+        for execution in dan_workflows.execution_history(_HOME, workflow_id, 20):
             when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(execution.get("started", 0)))
             item = QListWidgetItem(f"{when}  ·  {execution.get('status', 'unknown')}  ·  {execution.get('error', '')[:80]}")
             item.setData(Qt.UserRole, execution)
@@ -1951,7 +1951,7 @@ class N8nWindow(Panel):
         item_actions.addWidget(stop)
         self.body.addLayout(item_actions)
         try:
-            address, _ = jarvis_n8n.connection_settings()
+            address, _ = dan_n8n.connection_settings()
             self.url.setText(address)
         except Exception as error:
             self.status.setText(str(error))
@@ -1959,7 +1959,7 @@ class N8nWindow(Panel):
     def _save(self):
         try:
             key_supplied = bool(self.api_key.text().strip())
-            jarvis_n8n.save_connection(self.url.text(), self.api_key.text())
+            dan_n8n.save_connection(self.url.text(), self.api_key.text())
             self.api_key.clear()
             self.status.setText("Connection saved. " +
                                 ("Jarvis stored the API key securely." if key_supplied
@@ -1971,7 +1971,7 @@ class N8nWindow(Panel):
         if self.busy:
             return
         try:
-            jarvis_n8n.save_connection(self.url.text(), self.api_key.text())
+            dan_n8n.save_connection(self.url.text(), self.api_key.text())
             self.api_key.clear()
         except (ValueError, OSError, RuntimeError) as error:
             self.status.setText(str(error))
@@ -1987,7 +1987,7 @@ class N8nWindow(Panel):
         threading.Thread(target=task, daemon=True).start()
 
     def _test(self):
-        self._begin("Checking n8n connection...", jarvis_n8n.test_connection)
+        self._begin("Checking n8n connection...", dan_n8n.test_connection)
 
     def _draft(self):
         if self.busy:
@@ -2000,7 +2000,7 @@ class N8nWindow(Panel):
         self.status.setText("Jarvis is drafting an n8n workflow...")
         def task():
             try:
-                result = jarvis_n8n.draft_workflow(request)
+                result = dan_n8n.draft_workflow(request)
             except Exception as error:
                 result = {"error": str(error)}
             self.signals.drafted.emit(result)
@@ -2039,13 +2039,13 @@ class N8nWindow(Panel):
             return
         workflow = self.draft
         self._begin("Saving workflow draft to n8n...",
-                    lambda: ("created", jarvis_n8n.create_workflow(workflow)))
+                    lambda: ("created", dan_n8n.create_workflow(workflow)))
 
     def _fetch(self, kind):
         if kind == "workflows":
-            self._begin("Loading workflows...", lambda: (kind, jarvis_n8n.list_workflows()))
+            self._begin("Loading workflows...", lambda: (kind, dan_n8n.list_workflows()))
         else:
-            self._begin("Loading recent executions...", lambda: (kind, jarvis_n8n.list_executions()))
+            self._begin("Loading recent executions...", lambda: (kind, dan_n8n.list_executions()))
 
     def _completed(self, label, result):
         self.busy = False
@@ -2057,7 +2057,7 @@ class N8nWindow(Panel):
             workflow = records
             self.status.setText(f"Saved '{workflow.get('name', 'Workflow')}' inactive in n8n.")
             try:
-                webbrowser.open(jarvis_n8n.editor_url(workflow.get("id")))
+                webbrowser.open(dan_n8n.editor_url(workflow.get("id")))
             except Exception:
                 pass
             return
@@ -2111,7 +2111,7 @@ class N8nWindow(Panel):
 
     def _open_editor(self):
         try:
-            webbrowser.open(jarvis_n8n.editor_url())
+            webbrowser.open(dan_n8n.editor_url())
         except Exception as error:
             self.status.setText(str(error))
 
@@ -2132,7 +2132,7 @@ class N8nWindow(Panel):
             self.status.setText("Select a workflow, not an execution.")
             return
         try:
-            webbrowser.open(jarvis_n8n.editor_url(workflow_id))
+            webbrowser.open(dan_n8n.editor_url(workflow_id))
         except Exception as error:
             self.status.setText(str(error))
 
@@ -2149,7 +2149,7 @@ class N8nWindow(Panel):
         if selected:
             execution_id = selected["id"]
             self._begin("Loading execution details...",
-                        lambda: ("execution_detail", jarvis_n8n.get_execution(execution_id)))
+                        lambda: ("execution_detail", dan_n8n.get_execution(execution_id)))
 
     def _execution_action(self, action):
         selected = self._selected_execution()
@@ -2163,7 +2163,7 @@ class N8nWindow(Panel):
             text = (f"Retry failed execution {execution_id}? This reruns its workflow and may repeat "
                     "external actions such as sending messages or updating records.")
             title, verb = "Confirm execution retry", "Retry execution"
-            operation = lambda: jarvis_n8n.retry_execution(execution_id, load_workflow=True)
+            operation = lambda: dan_n8n.retry_execution(execution_id, load_workflow=True)
             kind = "retried"
         else:
             if selected.get("status") not in ("running", "waiting"):
@@ -2171,7 +2171,7 @@ class N8nWindow(Panel):
                 return
             text = f"Stop execution {execution_id}?"
             title, verb = "Confirm stop", "Stop execution"
-            operation = lambda: jarvis_n8n.stop_execution(execution_id)
+            operation = lambda: dan_n8n.stop_execution(execution_id)
             kind = "stopped"
         box = QMessageBox(self)
         box.setWindowTitle(title)
@@ -2722,7 +2722,7 @@ class HologramWindow(Panel):
         sample_model = Path(__file__).resolve().parent / "examples" / "hologram_sample.obj"
         try:
             if sample_model.is_file():
-                self.canvas.vertices, self.canvas.faces = jarvis_hologram.load_obj(str(sample_model))
+                self.canvas.vertices, self.canvas.faces = dan_hologram.load_obj(str(sample_model))
                 self.model_label.setText("hologram_sample.obj · sample")
         except (OSError, ValueError):
             pass
@@ -2749,7 +2749,7 @@ class HologramWindow(Panel):
         path, _ = QFileDialog.getOpenFileName(self, "Import local 3D model", "", "Wavefront OBJ (*.obj)")
         if not path: return
         try:
-            self.canvas.vertices, self.canvas.faces = jarvis_hologram.load_obj(path)
+            self.canvas.vertices, self.canvas.faces = dan_hologram.load_obj(path)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Couldn't import model", str(error)); return
         self.model_label.setText(os.path.basename(path))
@@ -2772,7 +2772,7 @@ class HologramWindow(Panel):
                                       "Frames are not saved or sent to an AI provider. Continue?",
                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes: return
-        self.worker = jarvis_hologram.CameraWorker()
+        self.worker = dan_hologram.CameraWorker()
         self.worker.signals.frame.connect(self._camera_frame)
         self.worker.signals.failed.connect(self._camera_failed)
         self.worker.start()
@@ -2898,7 +2898,7 @@ class Dog(QWidget):
         self.workflow_runtime_signals = WorkflowRuntimeSignals()
         self.workflow_runtime_signals.finished.connect(self._workflow_runtime_finished)
         self.workflow_runtime_signals.notification.connect(self._workflow_runtime_notification)
-        self.workflow_runner = jarvis_workflows.WorkflowRunner(
+        self.workflow_runner = dan_workflows.WorkflowRunner(
             _HOME, special_dir("desktop"), self.workflow_runtime_signals.finished.emit,
             self.workflow_runtime_signals.notification.emit)
         self.workflow_runner.start()
@@ -2913,7 +2913,7 @@ class Dog(QWidget):
         self.file_action_label = ""
         self.package_install_signals = PackageInstallSignals()
         self.package_install_signals.finished.connect(self._package_install_finished)
-        self.call_summary_signals = jarvis_calls.CallSummarySignals()
+        self.call_summary_signals = dan_calls.CallSummarySignals()
         self.call_summary_signals.summary_ready.connect(self.on_whatsapp_summary)
         self.call_summary_signals.failed.connect(self.on_whatsapp_summary_failed)
         self.call_audio_server = None
@@ -3138,7 +3138,7 @@ class Dog(QWidget):
             self.show()
 
     def install_approved_package(self):
-        packages = list(jarvis_installer.APPROVED_PACKAGES)
+        packages = list(dan_installer.APPROVED_PACKAGES)
         package, ok = QInputDialog.getItem(
             self, "Install approved Python package", "Choose a package:", packages, 0, False)
         if not ok or not package:
@@ -3169,7 +3169,7 @@ class Dog(QWidget):
     def install_named_package(self, package):
         package = package.strip()
         try:
-            jarvis_installer.validate_package_name(package)
+            dan_installer.validate_package_name(package)
         except ValueError as error:
             QMessageBox.warning(self, "Package name", str(error))
             return
@@ -3194,7 +3194,7 @@ class Dog(QWidget):
         if not path:
             return
         try:
-            packages = jarvis_installer.parse_requirements(path)
+            packages = dan_installer.parse_requirements(path)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Requirements file", str(error))
             return
@@ -3217,7 +3217,7 @@ class Dog(QWidget):
 
     def _install_requirements_worker(self, path, label):
         try:
-            jarvis_installer.install_requirements(path)
+            dan_installer.install_requirements(path)
             error = ""
         except Exception as exc:
             error = str(exc)
@@ -3226,7 +3226,7 @@ class Dog(QWidget):
     def setup_whatsapp_extension(self):
         try:
             if self.call_audio_server is None:
-                self.call_audio_server = jarvis_calls.CallAudioServer(self.call_summary_signals)
+                self.call_audio_server = dan_calls.CallAudioServer(self.call_summary_signals)
             port = self.call_audio_server.start()
         except (OSError, RuntimeError) as error:
             self.on_reply(f"Couldn't start the local WhatsApp call bridge: {error}", "sad",
@@ -3270,7 +3270,7 @@ class Dog(QWidget):
     def setup_phone_voice(self):
         try:
             if self.phone_call_server is None:
-                self.phone_call_server = jarvis_phone.PhoneCallServer(self.handle_phone_message)
+                self.phone_call_server = dan_phone.PhoneCallServer(self.handle_phone_message)
             port = self.phone_call_server.start()
         except (OSError, RuntimeError, ValueError) as error:
             self.on_reply(f"Couldn't start the private phone voice page: {error}", "sad",
@@ -3282,7 +3282,7 @@ class Dog(QWidget):
         tailscale_note = ("Tailscale was found on this PC. Sign in on both the PC and Android phone, "
                           "then run this command in a terminal to share the page only with your tailnet "
                           "while the command remains running:"
-                          if jarvis_phone.find_tailscale() else
+                          if dan_phone.find_tailscale() else
                           "Install and sign in to Tailscale on both the PC and Android phone first. "
                           "Then run this command in a terminal to share the page only with your tailnet "
                           "while the command remains running:")
@@ -3392,7 +3392,7 @@ class Dog(QWidget):
             return
 
         self.telegram_calls_ready = False
-        self.telegram_call_service = jarvis_telegram.TelegramCallService(
+        self.telegram_call_service = dan_telegram.TelegramCallService(
             api_id=api_id,
             api_hash=api_hash,
             phone=phone,
@@ -3568,8 +3568,8 @@ class Dog(QWidget):
         self.on_reply(text, mood, spoken)
 
     def start_android_mirror(self):
-        adb = jarvis_phone.find_adb()
-        scrcpy = jarvis_phone.find_scrcpy()
+        adb = dan_phone.find_adb()
+        scrcpy = dan_phone.find_scrcpy()
         if not adb or not scrcpy:
             missing = []
             if not adb:
@@ -3587,7 +3587,7 @@ class Dog(QWidget):
             return
 
         try:
-            devices = jarvis_phone.list_android_devices(adb)
+            devices = dan_phone.list_android_devices(adb)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             self.on_reply(f"Couldn't check for Android phones: {error}", "sad",
                           "I couldn't check for an Android phone.")
@@ -3615,7 +3615,7 @@ class Dog(QWidget):
         if confirm != QMessageBox.Yes:
             return
         try:
-            jarvis_phone.launch_android_mirror(device["serial"], adb=adb, scrcpy=scrcpy)
+            dan_phone.launch_android_mirror(device["serial"], adb=adb, scrcpy=scrcpy)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             self.on_reply(f"Couldn't start Android phone control: {error}", "sad",
                           "I couldn't start Android phone control.")
@@ -3637,7 +3637,7 @@ class Dog(QWidget):
 
     def _install_package_worker(self, package):
         try:
-            jarvis_installer.install_package(package)
+            dan_installer.install_package(package)
             error = ""
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as install_error:
             error = str(install_error)
@@ -3698,7 +3698,7 @@ class Dog(QWidget):
         self.chat_log.append(("jarvis", text))
         if self.learning_enabled() and self.last_learning_prompt and text.strip():
             try:
-                jarvis_learning.add_example(_HOME, "chat", self.last_learning_prompt, text, approved=False)
+                dan_learning.add_example(_HOME, "chat", self.last_learning_prompt, text, approved=False)
             except (OSError, ValueError):
                 pass
             self.last_learning_prompt = ""
@@ -3766,7 +3766,7 @@ class Dog(QWidget):
             self.on_reply("Enable learning capture first, then send a new request.", "sad")
             return
         try:
-            example = jarvis_learning.add_example(_HOME, "chat", self.last_learning_prompt,
+            example = dan_learning.add_example(_HOME, "chat", self.last_learning_prompt,
                                                   response, approved=False)
             self.on_reply("Saved locally as an unapproved learning example. Review it before export.", "happy")
         except (OSError, ValueError) as error:
@@ -3778,13 +3778,13 @@ class Dog(QWidget):
         if not ok or not corrected.strip():
             return
         try:
-            jarvis_learning.add_example(_HOME, "voice", corrected.strip(), heard, approved=False)
+            dan_learning.add_example(_HOME, "voice", corrected.strip(), heard, approved=False)
             self.on_reply("Saved the voice correction locally for review.", "happy")
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "Voice correction", str(error))
 
     def review_learning_examples(self):
-        items = jarvis_learning.load_examples(_HOME)
+        items = dan_learning.load_examples(_HOME)
         if not items:
             QMessageBox.information(self, "Learning examples", "There are no saved examples yet.")
             return
@@ -3803,20 +3803,20 @@ class Dog(QWidget):
             return
         try:
             if action == "Approve for export":
-                jarvis_learning.update_example(_HOME, item["id"], approved=True)
+                dan_learning.update_example(_HOME, item["id"], approved=True)
             elif action == "Edit response":
                 edited, accepted = QInputDialog.getMultiLineText(self, "Edit learning response",
                                                                   "Correct response:", item["response"])
                 if accepted:
-                    jarvis_learning.update_example(_HOME, item["id"], response=edited, approved=True)
+                    dan_learning.update_example(_HOME, item["id"], response=edited, approved=True)
             elif action == "Delete":
-                jarvis_learning.delete_example(_HOME, item["id"])
+                dan_learning.delete_example(_HOME, item["id"])
             else:
                 path, accepted = QFileDialog.getSaveFileName(self, "Export approved training examples",
                                                              os.path.join(_HOME, "jarvis_training.jsonl"),
                                                              "JSONL (*.jsonl)")
                 if accepted and path:
-                    count = jarvis_learning.export_jsonl(_HOME, path)
+                    count = dan_learning.export_jsonl(_HOME, path)
                     QMessageBox.information(self, "Export complete", f"Exported {count} approved examples.")
         except (OSError, ValueError, KeyError) as error:
             QMessageBox.warning(self, "Learning examples", str(error))
@@ -4096,7 +4096,7 @@ class Dog(QWidget):
 
         def connect_account():
             try:
-                address = jarvis_gmail.configure_account(path)
+                address = dan_gmail.configure_account(path)
                 self.brain.reply.emit(f"Gmail connected as {address}.", "happy", "Gmail connected.")
             except Exception as error:
                 self.brain.reply.emit(f"Gmail setup failed: {error}", "sad", "Gmail setup failed.")

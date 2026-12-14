@@ -24,7 +24,7 @@ try:
     import edge_tts
 except Exception:
     edge_tts = None
-from jarvis_core import (
+from dan_core import (
     CURRENT,
     HERE,
     MUTED,

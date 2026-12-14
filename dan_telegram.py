@@ -266,7 +266,7 @@ class TelegramCallService:
     def _emit_call_summary(self, transcript):
         if not transcript:
             return
-        from jarvis_calls import summarize_transcript
+        from dan_calls import summarize_transcript
 
         summary = summarize_transcript("\n".join(transcript))
         if summary:
@@ -352,7 +352,7 @@ class TelegramCallService:
     def _transcribe_and_respond(self, user_id, pcm_audio):
         path = None
         try:
-            from jarvis_calls import _transcribe_local
+            from dan_calls import _transcribe_local
 
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as audio_file:
                 path = audio_file.name
@@ -400,7 +400,7 @@ class TelegramCallService:
         import edge_tts
         import numpy as np
 
-        from jarvis_core import CURRENT, VOICES
+        from dan_core import CURRENT, VOICES
 
         voice, rate, pitch = VOICES[CURRENT["voice"]]
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as audio_file:

@@ -14,12 +14,12 @@ from collections import deque
 
 from urllib.parse import quote_plus, quote, urlparse, urlencode, parse_qs
 
-from jarvis_files import (AmbiguousFileError, FileSearchError, SUPPORTED_IMAGES, extract_file_text,
+from dan_files import (AmbiguousFileError, FileSearchError, SUPPORTED_IMAGES, extract_file_text,
                           SAFE_OPEN_EXTENSIONS, count_files, find_desktop_file, find_recent_file,
                           image_to_base64)
-from jarvis_memory import forget_memory, load_memory, memory_summary, remember_fact, set_location
-from jarvis_time import date_text, time_text
-import jarvis_gmail
+from dan_memory import forget_memory, load_memory, memory_summary, remember_fact, set_location
+from dan_time import date_text, time_text
+import dan_gmail
 
 if sys.platform == "win32":
     qt_rules = os.environ.get("QT_LOGGING_RULES", "")
@@ -1174,7 +1174,7 @@ class Brain(QObject):
                 return say("Set an AI API key before I read email. No messages were fetched.", "sad",
                            "I need an AI key before reading email.")
             try:
-                configured = jarvis_gmail.is_configured()
+                configured = dan_gmail.is_configured()
             except Exception as error:
                 return say(f"I couldn't check the Gmail connection: {error}", "sad",
                            "I couldn't check the Gmail connection.")
@@ -1182,7 +1182,7 @@ class Brain(QObject):
                 return say("Gmail isn't connected. Right-click Jarvis and choose Set up Gmail.", "sad",
                            "Please set up Gmail first.")
             try:
-                messages = jarvis_gmail.list_unread_inbox()
+                messages = dan_gmail.list_unread_inbox()
             except Exception as error:
                 return say(f"I couldn't read unread Gmail messages: {error}", "sad",
                            "I couldn't read your Gmail.")
@@ -1209,7 +1209,7 @@ class Brain(QObject):
             answer = self._ask_ai(prompt, "email_summary", remember=False, include_history=False)
             if answer:
                 try:
-                    report_path = jarvis_gmail.save_summary_file(special_dir("desktop"), messages[:included], answer)
+                    report_path = dan_gmail.save_summary_file(special_dir("desktop"), messages[:included], answer)
                 except (OSError, RuntimeError, ValueError) as error:
                     return say(f"Email summary is ready, but I couldn't save the Desktop report: {error}\n\n{answer}",
                                "sad", short_spoken(answer))
@@ -1224,7 +1224,7 @@ class Brain(QObject):
         if not compose_match:
             return False
         try:
-            configured = jarvis_gmail.is_configured()
+            configured = dan_gmail.is_configured()
         except Exception as error:
             return say(f"I couldn't check the Gmail connection: {error}", "sad",
                        "I couldn't check the Gmail connection.")
@@ -1282,7 +1282,7 @@ class Brain(QObject):
             pending["status"] = "sending"
             draft = dict(pending)
         try:
-            jarvis_gmail.send_message(draft["recipient"], draft["subject"], draft["body"])
+            dan_gmail.send_message(draft["recipient"], draft["subject"], draft["body"])
         except Exception as error:
             with self._email_lock:
                 if self.pending_email and self.pending_email["id"] == draft_id:
@@ -2182,13 +2182,13 @@ class Brain(QObject):
             self.ui_action.emit("install_package:" + package)
             return say(f"I’ll ask you to confirm installing {package} into Jarvis’s Python environment.")
 
-        import jarvis_agents
-        import jarvis_coding
-        specialist = jarvis_agents.match_agent_command(_clean_raw(raw), _HOME)
+        import dan_agents
+        import dan_coding
+        specialist = dan_agents.match_agent_command(_clean_raw(raw), _HOME)
         if specialist:
             agent_id, task = specialist
-            profile = jarvis_agents.get_agent(_HOME, agent_id)
-            tool = jarvis_agents.tool_for_task(agent_id, task)
+            profile = dan_agents.get_agent(_HOME, agent_id)
+            tool = dan_agents.tool_for_task(agent_id, task)
             # Specialist requests can use Jarvis's existing, bounded desktop actions.
             # Route only recognizable verbs back through the normal command handlers.
             if tool == "command_router":
@@ -2205,9 +2205,9 @@ class Brain(QObject):
                 return say("Opening the coding assistant with your request. Choose the file and review the diff "
                            "before applying it.")
             try:
-                skill_ids = jarvis_agents.relevant_skill_ids(task)
-                skill_context = jarvis_coding.load_skill_context(skill_ids) if skill_ids else ""
-                result = jarvis_agents.run_agent(_HOME, agent_id, task, skill_context)
+                skill_ids = dan_agents.relevant_skill_ids(task)
+                skill_context = dan_coding.load_skill_context(skill_ids) if skill_ids else ""
+                result = dan_agents.run_agent(_HOME, agent_id, task, skill_context)
             except Exception as error:
                 return say(f"The {profile['name'] if profile else 'specialist'} couldn't complete that task: {error}",
                            "sad", "The specialist couldn't complete that task.")
@@ -2310,13 +2310,13 @@ class Brain(QObject):
             return say("Open windows: " + "; ".join(titles[:20]) if titles else "I couldn't find any other open windows.")
 
         # Route clear specialist tasks before generic web research or chat.
-        import jarvis_agents
-        import jarvis_coding
-        agent_id, skill_ids = jarvis_agents.route_request(_clean_raw(raw), _HOME)
+        import dan_agents
+        import dan_coding
+        agent_id, skill_ids = dan_agents.route_request(_clean_raw(raw), _HOME)
         if agent_id:
-            profile = jarvis_agents.get_agent(_HOME, agent_id)
+            profile = dan_agents.get_agent(_HOME, agent_id)
             task = _clean_raw(raw)
-            tool = jarvis_agents.tool_for_task(agent_id, task)
+            tool = dan_agents.tool_for_task(agent_id, task)
             if tool == "workflow_builder":
                 self.ui_action.emit("agent_workflow:" + json.dumps({"request": task}))
                 return say("The Automation Agent is drafting this in the workflow editor. Review the graph before saving or enabling it.")
@@ -2327,8 +2327,8 @@ class Brain(QObject):
                 self.ui_action.emit("project_builder:" + json.dumps({"request": task, "kind": "website", "generate": True}))
                 return say("The Coding Agent is building this in Project Builder. Review the source and preview when it is ready.")
             try:
-                skill_context = jarvis_coding.load_skill_context(skill_ids) if skill_ids else ""
-                result = jarvis_agents.run_agent(_HOME, agent_id, task, skill_context)
+                skill_context = dan_coding.load_skill_context(skill_ids) if skill_ids else ""
+                result = dan_agents.run_agent(_HOME, agent_id, task, skill_context)
             except Exception as error:
                 return say(f"The {profile['name'] if profile else 'specialist'} couldn't complete that task: {error}",
                            "sad", "The specialist couldn't complete that task.")
@@ -2632,7 +2632,7 @@ MENU_QSS = (f"QMenu{{background:rgba(17,20,29,246);color:{TEXT};border:1px solid
             "QMenu::separator{height:1px;background:rgba(255,255,255,26);margin:5px 10px;}")
 
 
-from jarvis_ai import (
+from dan_ai import (
     SYS_EMAIL_DRAFT,
     SYS_EMAIL_SUMMARY,
     SYS_SCREEN,

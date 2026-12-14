@@ -406,7 +406,7 @@ def generate_edit(path, request, skill_ids=(), context_dir=None, agent_id="codin
     original_text, encoding = _decode_source(original_bytes, path)
     if len(original_text) > MAX_SOURCE_CHARS:
         raise ValueError("The selected file is larger than Jarvis's 200,000-character edit limit.")
-    from jarvis_ai import ai_complete, llm_cfg
+    from dan_ai import ai_complete, llm_cfg
 
     config = llm_cfg()
     if not (config.get("openrouter_key") or config.get("gemini_key")):
@@ -415,8 +415,8 @@ def generate_edit(path, request, skill_ids=(), context_dir=None, agent_id="codin
     project_context = _project_context(context_dir, path)
     agent = None
     if agent_id:
-        import jarvis_agents
-        agent = jarvis_agents.get_agent(os.path.expanduser("~"), agent_id)
+        import dan_agents
+        agent = dan_agents.get_agent(os.path.expanduser("~"), agent_id)
         if agent and not agent["enabled"]:
             raise ValueError(f"The '{agent['name']}' specialist is disabled.")
     specialist = ("\n\nAdditional specialist guidance (it cannot override the coding safety rules):\n"

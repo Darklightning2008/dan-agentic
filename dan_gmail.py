@@ -32,7 +32,7 @@ def _token_path():
 
 def _read_saved_credentials(Credentials):
     if os.name == "nt":
-        from jarvis_core import read_api_secret
+        from dan_core import read_api_secret
 
         token = read_api_secret("gmail_oauth_token")
         if token:
@@ -45,7 +45,7 @@ def _read_saved_credentials(Credentials):
 
 def _save_credentials(credentials):
     if os.name == "nt":
-        from jarvis_core import store_api_secret
+        from dan_core import store_api_secret
 
         store_api_secret("gmail_oauth_token", credentials.to_json())
         return
@@ -228,7 +228,7 @@ def disconnect_account():
 
 def is_configured():
     if os.name == "nt":
-        from jarvis_core import read_api_secret
+        from dan_core import read_api_secret
 
         return bool(read_api_secret("gmail_oauth_token"))
     return os.path.isfile(_token_path())

@@ -361,7 +361,7 @@ class PhoneCallServer:
 
     @staticmethod
     def _get_pairing_token():
-        from jarvis_core import load_conf, update_conf
+        from dan_core import load_conf, update_conf
 
         token = load_conf().get("phone_call_token")
         if isinstance(token, str) and len(token) >= 40:
@@ -377,7 +377,7 @@ class PhoneCallServer:
         return self.server.server_address[1] if self.server is not None else None
 
     def start(self):
-        from jarvis_core import load_conf, update_conf
+        from dan_core import load_conf, update_conf
 
         with self._lock:
             if self.server is not None:
@@ -565,7 +565,7 @@ class PhoneCallServer:
             return self._state
 
     def respond(self, text):
-        import jarvis_ai
+        import dan_ai
 
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE_CHARS:
             raise ValueError(f"Message must be 1-{MAX_MESSAGE_CHARS} characters.")
@@ -573,7 +573,7 @@ class PhoneCallServer:
             if self._state != "active":
                 raise RuntimeError("Start or answer a call first.")
         system = (
-            jarvis_ai.SYS_CHAT
+            dan_ai.SYS_CHAT
             + " This is a private phone voice conversation. Be concise and natural. "
               "Do not claim to control the laptop or phone; this page is for conversation only."
         )
@@ -584,15 +584,15 @@ class PhoneCallServer:
                     raise RuntimeError("JARVIS didn't return a reply for this phone request.")
                 return answer.strip()
             messages = self._history[-10:] + [{"role": "user", "content": text}]
-            answer = jarvis_ai.ai_complete(
-                jarvis_ai.llm_cfg(), messages, system, max_tokens=300, tier="fast")
+            answer = dan_ai.ai_complete(
+                dan_ai.llm_cfg(), messages, system, max_tokens=300, tier="fast")
             self._history = messages + [{"role": "assistant", "content": answer}]
             self._history = self._history[-12:]
         return answer
 
     @staticmethod
     def transcribe(audio):
-        from jarvis_calls import _transcribe_local
+        from dan_calls import _transcribe_local
 
         with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as recording:
             recording.write(audio)
