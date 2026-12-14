@@ -100,7 +100,6 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QPlainTextEdit, QSizePoli
                                QGraphicsTextItem, QGraphicsPathItem, QListWidgetItem,
                                QProgressBar, QCheckBox)
 from PySide6.QtGui import QAction
-from PySide6.QtGui import QImage
 from dan_builder import create_project, save_code_artifact
 import dan_workflows
 import dan_agents
@@ -112,7 +111,6 @@ import dan_phone
 import dan_telegram
 import dan_gmail
 import dan_n8n
-import dan_hologram
 import webbrowser
 
 def style_menu(m):
@@ -2653,207 +2651,6 @@ class TodoWindow(Panel):
     def clear_done(self):
         todo_save([x for x in self._items() if not x["done"]]); self.reload()
 
-class HologramCanvas(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.vertices, self.faces = [], []
-        self.yaw = self.pitch = self.depth = 0.0
-        self.zoom = 1.0
-        self.neutral = True
-        self.setMinimumSize(480, 360)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QColor(5, 13, 24))
-        painter.setPen(QPen(QColor(30, 110, 145, 55), 1))
-        for x in range(0, self.width(), 28): painter.drawLine(x, 0, x, self.height())
-        for y in range(0, self.height(), 28): painter.drawLine(0, y, self.width(), y)
-        if not self.vertices:
-            painter.setPen(QColor(120, 185, 210))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Load a local .obj model to display its hologram")
-            return
-        cy, sy = math.cos(self.yaw), math.sin(self.yaw)
-        cp, sp = math.cos(self.pitch), math.sin(self.pitch)
-        scale = min(self.width(), self.height()) * 0.32 * self.zoom
-        projected = []
-        for x, y, z in self.vertices:
-            x, z = x * cy - z * sy, x * sy + z * cy
-            y, z = y * cp - z * sp, y * sp + z * cp
-            perspective = 3.5 / max(1.0, 3.5 + z + self.depth)
-            projected.append(QPointF(self.width()/2 + x*scale*perspective,
-                                     self.height()/2 - y*scale*perspective))
-        painter.setPen(QPen(QColor(65, 235, 255, 175), 1))
-        for face in self.faces:
-            for a, b in ((face[0], face[1]), (face[1], face[2]), (face[2], face[0])):
-                painter.drawLine(projected[a], projected[b])
-        painter.setPen(QColor(115, 250, 255, 165))
-        painter.drawText(12, 22, "NEUTRAL · PAUSED" if self.neutral else "GESTURE CONTROL ACTIVE")
-
-
-class HologramWindow(Panel):
-    """Experimental local OBJ viewer with explicitly started camera gestures."""
-    def __init__(self, dog):
-        super().__init__("EXPERIMENTAL HOLOGRAM", (1100, 740), "hologram")
-        self.setWindowFlags(Qt.Window)
-        self.setMinimumSize(880, 620)
-        icon_path = ICON_ICO if os.path.exists(ICON_ICO) else ICON_PNG
-        if os.path.exists(icon_path): self.setWindowIcon(QIcon(icon_path))
-        self.dog = dog
-        self.worker = None
-        self.last_x = None
-        self.last_y = None
-        self.last_depth_width = None
-        self.filtered_depth_width = None
-        self.body.addWidget(QLabel("Experimental · local .obj models · camera stays off until you start a session"))
-        controls = QHBoxLayout()
-        self.model_label = QLabel("No model loaded")
-        controls.addWidget(self.model_label, 1)
-        choose = QPushButton("Import .obj model")
-        choose.clicked.connect(self._choose_model)
-        controls.addWidget(choose)
-        self.camera_button = QPushButton("Start webcam session")
-        self.camera_button.setProperty("accent", True)
-        self.camera_button.clicked.connect(self._toggle_camera)
-        controls.addWidget(self.camera_button)
-        self.body.addLayout(controls)
-        row = QHBoxLayout()
-        self.canvas = HologramCanvas()
-        sample_model = Path(__file__).resolve().parent / "examples" / "hologram_sample.obj"
-        try:
-            if sample_model.is_file():
-                self.canvas.vertices, self.canvas.faces = dan_hologram.load_obj(str(sample_model))
-                self.model_label.setText("hologram_sample.obj · sample")
-        except (OSError, ValueError):
-            pass
-        row.addWidget(self.canvas, 3)
-        self.camera_view = QLabel("CAMERA OFF")
-        self.camera_view.setAlignment(Qt.AlignCenter)
-        self.camera_view.setMinimumSize(320, 180)
-        self.camera_view.setStyleSheet("background:#070b12;color:#7fa9b7;border:1px solid #254052")
-        row.addWidget(self.camera_view, 2)
-        self.body.addLayout(row, 1)
-        self.hand_badges = QHBoxLayout()
-        self.left_hand_badge = QLabel("LEFT HAND · WAITING")
-        self.right_hand_badge = QLabel("RIGHT HAND · WAITING")
-        for badge in (self.left_hand_badge, self.right_hand_badge):
-            badge.setAlignment(Qt.AlignCenter)
-            badge.setStyleSheet("background:#111d2b;color:#83dff2;border:1px solid #28536a;border-radius:8px;padding:8px;font-weight:600")
-            self.hand_badges.addWidget(badge)
-        self.body.addLayout(self.hand_badges)
-        self.status = QLabel("Make a fist with your LEFT hand. Then move your RIGHT hand toward the camera to zoom in, or gradually back to zoom out. Release the fist to exit depth zoom.")
-        self.status.setWordWrap(True)
-        self.body.addWidget(self.status)
-
-    def _choose_model(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import local 3D model", "", "Wavefront OBJ (*.obj)")
-        if not path: return
-        try:
-            self.canvas.vertices, self.canvas.faces = dan_hologram.load_obj(path)
-        except (OSError, ValueError) as error:
-            QMessageBox.warning(self, "Couldn't import model", str(error)); return
-        self.model_label.setText(os.path.basename(path))
-        self.canvas.update()
-
-    def _toggle_camera(self):
-        if self.worker:
-            self.worker.stop()
-            self.worker = None
-            self.camera_button.setText("Start webcam session")
-            self.camera_view.setText("CAMERA OFF")
-            self.status.setText("Camera stopped; no frames are saved or uploaded.")
-            return
-        if not importlib.util.find_spec("cv2") or not importlib.util.find_spec("mediapipe"):
-            QMessageBox.information(self, "Gesture packages required",
-                                    "Install ‘opencv-python’ and ‘mediapipe’ from Jarvis's approved package installer, then reopen this panel.")
-            return
-        answer = QMessageBox.question(self, "Start webcam session?",
-                                      "Jarvis will use your webcam locally for hand tracking while this session is active. "
-                                      "Frames are not saved or sent to an AI provider. Continue?",
-                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes: return
-        self.worker = dan_hologram.CameraWorker()
-        self.worker.signals.frame.connect(self._camera_frame)
-        self.worker.signals.failed.connect(self._camera_failed)
-        self.worker.start()
-        self.camera_button.setText("Stop webcam session")
-        self.last_depth_width = self.filtered_depth_width = None
-        self.status.setText("WEBCAM ACTIVE · make a LEFT fist, then move your RIGHT hand toward / away from the camera to zoom")
-
-    def _camera_frame(self, frame, gesture, control):
-        h, w, _ = frame.shape
-        image = QImage(frame.data, w, h, 3*w, QImage.Format_RGB888).copy()
-        self.camera_view.setPixmap(QPixmap.fromImage(image).scaled(
-            self.camera_view.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        self.status.setText("WEBCAM ACTIVE · " + gesture)
-        states = control["hands"]
-        left_hand = next((hand for hand in states if hand.get("label") == "left"), None)
-        right_hand = next((hand for hand in states if hand.get("label") == "right"), None)
-        for badge, hand, side in ((self.left_hand_badge, left_hand, "LEFT HAND"),
-                                  (self.right_hand_badge, right_hand, "RIGHT HAND")):
-            if hand is None:
-                badge.setText(side + " · NO HAND")
-            elif hand["fist"]:
-                badge.setText(side + " · FIST DETECTED")
-            else:
-                badge.setText(side + (" · DEPTH ZOOM" if left_hand and left_hand["fist"] and side == "RIGHT HAND"
-                                      else " · TRACKED"))
-
-        neutral = control["neutral"]
-        self.canvas.neutral = neutral
-        depth_mode = bool(left_hand and left_hand["fist"] and right_hand and not right_hand["fist"])
-        if depth_mode:
-            width = right_hand["width"]
-            if self.filtered_depth_width is None:
-                self.filtered_depth_width = width
-                self.last_depth_width = width
-            else:
-                self.filtered_depth_width = self.filtered_depth_width * 0.78 + width * 0.22
-                delta = self.filtered_depth_width - self.last_depth_width
-                if abs(delta) > 0.0012:
-                    self.canvas.zoom = max(0.35, min(2.8, self.canvas.zoom + delta * 8.0))
-                self.last_depth_width = self.filtered_depth_width
-        else:
-            self.last_depth_width = self.filtered_depth_width = None
-
-        # Keep steering available outside the deliberate left-fist depth-zoom mode.
-        steering_hand = None
-        if not neutral and not depth_mode:
-            if len(states) > 1:
-                candidates = [hand for hand in states if not hand["fist"]]
-                steering_hand = min(candidates, key=lambda hand: hand["x"]) if candidates else None
-            elif states and not states[0]["fist"]:
-                steering_hand = states[0]
-        if steering_hand is not None:
-            x, y = steering_hand["x"], steering_hand["y"]
-            if self.last_x is not None:
-                self.canvas.yaw += (x - self.last_x) * 4.5
-                self.canvas.pitch = max(-1.4, min(1.4, self.canvas.pitch + (y-self.last_y)*3.5))
-                self.canvas.depth = max(-1.0, min(1.0, self.canvas.depth + (0.5-y)*0.01))
-            self.last_x, self.last_y = x, y
-        else:
-            self.last_x = self.last_y = None
-        if neutral:
-            self.status.setText("BOTH FISTS · CONTROLS PAUSED" if len(states) > 1 else "FIST HOLD · HAND CONTROL PAUSED")
-        elif depth_mode:
-            self.status.setText("DEPTH ZOOM ACTIVE · move the right hand toward the camera to zoom in; move it back to zoom out")
-        elif left_hand and left_hand["fist"]:
-            self.status.setText("LEFT FIST DETECTED · waiting for the right hand")
-        else:
-            self.status.setText("WEBCAM ACTIVE · " + gesture + " · make a left fist to enable depth zoom")
-        self.canvas.update()
-
-    def _camera_failed(self, message):
-        self._toggle_camera()
-        self.status.setText("Camera session stopped: " + message)
-
-    def closeEvent(self, event):
-        if self.worker:
-            self.worker.stop()
-            self.worker = None
-        super().closeEvent(event)
-
-
 class Dog(QWidget):
     """The floating avatar (class name kept from the old Buddy version)."""
     recycle_result = Signal(str, str)
@@ -2893,7 +2690,6 @@ class Dog(QWidget):
         self.project_builder = None
         self.coding_assistant = None
         self.agent_manager = None
-        self.hologram_window = None
         self.workflow_builder = None
         self.workflow_runtime_signals = WorkflowRuntimeSignals()
         self.workflow_runtime_signals.finished.connect(self._workflow_runtime_finished)
@@ -2977,7 +2773,6 @@ class Dog(QWidget):
             tm.addAction("⏹ Hang up Telegram call", self.hang_up_telegram_call)
             tm.addAction("🔌 Disconnect Telegram calls", self.disconnect_telegram_calls)
             tm.addAction("🪞 Control Android phone", self.start_android_mirror)
-            tm.addAction("✨ Experimental 3D hologram & hand control", self.open_hologram)
             tm.addAction("🦙 Set up local AI (Ollama)", self.setup_local_ai)
             learning_action = tm.addAction("📚 Opt in to learning examples")
             learning_action.setCheckable(True)
@@ -3912,15 +3707,6 @@ class Dog(QWidget):
         if auto_generate and request and not self.project_builder.is_building:
             QTimer.singleShot(0, self.project_builder._start_build)
 
-    def open_hologram(self):
-        if self.hologram_window is None:
-            self.hologram_window = HologramWindow(self)
-            if not self.hologram_window.saved_pos:
-                self._place_beside(self.hologram_window)
-        self.hologram_window.show()
-        self.hologram_window.raise_()
-        self.hologram_window.activateWindow()
-
     def open_chat_code(self, artifact):
         try:
             project = save_code_artifact(artifact["filename"], artifact["code"],
@@ -4041,8 +3827,6 @@ class Dog(QWidget):
             details = json.loads(what[len("project_builder:"):])
             self.open_project_builder(details.get("request", ""), details.get("kind", "website"),
                                       bool(details.get("generate", False)))
-        elif what == "hologram":
-            self.open_hologram()
         elif what == "project_preview":
             self.preview_latest_project()
         elif what == "project_code_latest":
@@ -4379,7 +4163,6 @@ class Dog(QWidget):
         m.addAction("⏹ Hang up Telegram call", self.hang_up_telegram_call)
         m.addAction("🔌 Disconnect Telegram calls", self.disconnect_telegram_calls)
         m.addAction("🪞 Control Android phone", self.start_android_mirror)
-        m.addAction("✨ Experimental 3D hologram & hand control", self.open_hologram)
         wk = m.addAction("👂 Wake word: Hey Jarvis"); wk.setCheckable(True); wk.setChecked(self.voice.wake_active)
         wk.triggered.connect(lambda c=False: self.voice.set_wake(bool(c)))
         ah = m.addAction("🙈 Hide when idle"); ah.setCheckable(True); ah.setChecked(self.auto_hide)
