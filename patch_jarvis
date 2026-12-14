@@ -1,10 +1,10 @@
 """
-Run this in the same folder as jarvis.py:
+Run this in the same folder as dan.py:
 
-    python patch_jarvis.py
+    python patch_jarvis
 
 It makes a backup (jarvis_backup.py), applies every change, checks that the result still compiles,
-and only then overwrites jarvis.py. If any edit can't be matched it stops and changes nothing.
+and only then overwrites dan.py. If any edit can't be matched it stops and changes nothing.
 
 What it does
   1. API keys are entered through Jarvis's "Set API keys" dialog and saved outside the source file.
@@ -15,9 +15,9 @@ What it does
 """
 import os, re, shutil, sys
 
-TARGET = sys.argv[1] if len(sys.argv) > 1 else "jarvis.py"
+TARGET = sys.argv[1] if len(sys.argv) > 1 else "dan.py"
 if not os.path.exists(TARGET):
-    sys.exit(f"Can't find {TARGET}. Put this script next to jarvis.py (or pass the path as an argument).")
+    sys.exit(f"Can't find {TARGET}. Put this script next to dan.py (or pass the path as an argument).")
 
 with open(TARGET, encoding="utf-8", newline=None) as f:
     src = f.read()
@@ -279,5 +279,5 @@ except SyntaxError as e:
 shutil.copyfile(TARGET, os.path.join(os.path.dirname(os.path.abspath(TARGET)), "jarvis_backup.py"))
 with open(TARGET, "w", encoding="utf-8", newline="\n") as f:
     f.write(src)
-print("Done. jarvis.py updated (backup: jarvis_backup.py).")
+print("Done. dan.py updated (backup: jarvis_backup.py).")
 print('Next: pip install faster-whisper   (enter API keys from Jarvis: right-click > "Set API keys")')

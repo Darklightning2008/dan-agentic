@@ -6,7 +6,7 @@ Use this file to continue work in another AI session. It summarizes the user's g
 
 - Workspace: `C:\dev\JARVIS\JARVIS`
 - App: Jarvis, a Python desktop assistant using PySide6.
-- Main entry points: `jarvis.py`, `jarvis_core.py`, `jarvis_ui.py`, `jarvis_ai.py`.
+- Main entry points: `dan.py`, `jarvis_core.py`, `jarvis_ui.py`, `jarvis_ai.py`.
 - Feature reference: `FEATURES_AND_COMMANDS.md`.
 - Preserve all existing and uncommitted work. The current working tree is dirty; do not reset, clean, or overwrite unrelated changes.
 

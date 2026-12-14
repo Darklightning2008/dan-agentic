@@ -2,9 +2,9 @@
 setlocal
 
 set "PYTHONW=C:\Users\desai\AppData\Local\Programs\Python\Python314\pythonw.exe"
-set "JARVIS=C:\dev\JARVIS\JARVIS
+set "DAN=%~dp0dan.py"
 set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
-set "LAUNCHER=%STARTUP%\Jarvis.bat"
+set "LAUNCHER=%STARTUP%\Dan.bat"
 
 if not exist "%PYTHONW%" (
     echo Python was not found: "%PYTHONW%"
@@ -12,8 +12,8 @@ if not exist "%PYTHONW%" (
     exit /b 1
 )
 
-if not exist "%JARVIS%" (
-    echo Jarvis was not found: "%JARVIS%"
+if not exist "%DAN%" (
+    echo DAN was not found: "%DAN%"
     pause
     exit /b 1
 )
@@ -26,14 +26,14 @@ if errorlevel 1 (
 )
 
 > "%LAUNCHER%" echo @echo off
->> "%LAUNCHER%" echo start "" "%PYTHONW%" "%JARVIS%"
+>> "%LAUNCHER%" echo start "" "%PYTHONW%" "%DAN%"
 if errorlevel 1 (
-    echo Could not write the Jarvis launcher to the Startup folder.
+    echo Could not write the DAN launcher to the Startup folder.
     pause
     exit /b 1
 )
 
-echo Jarvis is set to start automatically when you sign in to Windows.
+echo DAN is set to start automatically when you sign in to Windows.
 echo Launcher: "%LAUNCHER%"
-echo To disable startup, delete that Jarvis.bat file from the Startup folder.
+echo To disable startup, delete that Dan.bat file from the Startup folder.
 pause
