@@ -2871,6 +2871,7 @@ class Dog(QWidget):
         self.core = QPixmap(ICON_PNG) if os.path.exists(ICON_PNG) else QPixmap()
 
         self.state = "idle"      # idle, listening, think, happy, dance, sleep
+        self.listening_since = 0.0
         self.bubble = ""
         self.bubble_until = 0
         self.talk_until = 0
@@ -3650,6 +3651,8 @@ class Dog(QWidget):
         self.on_reply(m, "sad")
 
     def set_state(self, s, secs=0):
+        if s == "listening" and self.state != "listening":
+            self.listening_since = time.monotonic()
         self.state = s
         self.state_until = time.time() + secs if secs else 0
 
@@ -4424,7 +4427,12 @@ class Dog(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         if not self.core.isNull():
-            size = self.core.size().scaled(self.AV, self.AV, Qt.KeepAspectRatio)
+            diameter = self.AV
+            if self.state == "listening":
+                elapsed = time.monotonic() - self.listening_since
+                pulse = (1 - math.cos(math.tau * elapsed / 1.4)) / 2
+                diameter = round(diameter * (1 + 0.06 * pulse))
+            size = self.core.size().scaled(diameter, diameter, Qt.KeepAspectRatio)
             cx = self.WIN_W / 2
             cy = self.BUB_H + 108
             rect = QRectF(cx - size.width() / 2, cy - size.height() / 2,
