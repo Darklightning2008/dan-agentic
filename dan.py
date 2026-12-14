@@ -56,8 +56,8 @@ from dan_ui import *
 
 def main():
     if SYSTEM == "Windows":
-        try:   # so the taskbar / tray shows the Jarvis icon instead of Python's
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("jarvis.desktop.assistant")
+        try:   # so the taskbar / tray shows the DAN icon instead of Python's
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("dan.desktop.assistant")
         except Exception:
             pass
     app = QApplication(sys.argv)
