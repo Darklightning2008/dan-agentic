@@ -43,7 +43,6 @@ from dan_core import (
     QPoint,
     QPointF,
     QPushButton,
-    QRadialGradient,
     QRect,
     QRectF,
     QScrollArea,
@@ -2872,19 +2871,15 @@ class Dog(QWidget):
         self.core = QPixmap(ICON_PNG) if os.path.exists(ICON_PNG) else QPixmap()
 
         self.state = "idle"      # idle, listening, think, happy, dance, sleep
-        self.t = 0.0
         self.bubble = ""
         self.bubble_until = 0
         self.talk_until = 0
-        self.flash = 0.0
         self.last_active = time.time()
         self.state_until = 0
         self.drag = None
         self.moved = False
         self.auto_hide = bool(load_conf().get("auto_hide", True))   # hide the orb when Jarvis is idle
         self.hide_at = time.time() + 8
-        self.avatar = load_conf().get("avatar", "reactor")      # "reactor" = your Jarvis icon (default), "orb" = fluid orb (optional)
-        self._amp = 0.0
 
         self.timers = []                 # {"end": epoch, "label": str}
         self.chat_log = []               # [(role, text)]
@@ -3083,8 +3078,6 @@ class Dog(QWidget):
             hover = math.sin(amount * math.pi * 2) * 12
             self.move(round(start.x() + (end.x() - start.x()) * eased),
                       round(start.y() + (end.y() - start.y()) * eased + hover))
-            self.file_motion["scale"] = 1 - 0.28 * math.sin(amount * math.pi / 2)
-            self.file_motion["rotation"] = (360 * amount) if phase == "out" else (360 * (1 - amount))
             if amount >= 1:
                 self.move(end)
                 if phase == "out":
@@ -3100,10 +3093,7 @@ class Dog(QWidget):
                     if self.file_motion_queue:
                         next_action = self.file_motion_queue.pop(0)
                         self.begin_file_action(*next_action)
-        elif phase == "working":
-            self.file_motion["rotation"] = (self.file_motion.get("rotation", 0) + 12) % 360
-            self.file_motion["scale"] = 0.84 + 0.04 * math.sin(now * 8)
-        elif elapsed >= 0.35:
+        elif phase == "hold" and elapsed >= 0.35:
             self.file_motion.update(phase="return", started=now)
         self.update()
 
@@ -3666,7 +3656,6 @@ class Dog(QWidget):
     def on_woke(self, by_wake_word):
         self.reveal(15)
         self.last_active = time.time()
-        self.flash = 1.0
         self.set_state("listening")
         self.say_bubble("Listening...", 9)
         ping()
@@ -3859,11 +3848,6 @@ class Dog(QWidget):
         if ok and cid.strip():
             update_conf(spotify_client_id=cid.strip())
             threading.Thread(target=self.brain.spotify_login, daemon=True).start()
-
-    def toggle_avatar(self):
-        self.avatar = "reactor" if self.avatar == "orb" else "orb"
-        update_conf(avatar=self.avatar)
-        self.reveal(6)
 
     def start_voice(self):
         """Push-to-talk (menu / chat mic button)."""
@@ -4329,14 +4313,12 @@ class Dog(QWidget):
                 threading.Thread(target=alarm, daemon=True).start()
 
     def tick(self):
-        self.t += 0.033
         now = time.time()
         self._tick_file_motion(time.monotonic())
         if self.state_until and now > self.state_until:
             self.state, self.state_until = "idle", 0
         if self.state == "idle" and now - self.last_active > 120:
             self.state = "sleep"
-        self.flash = max(0.0, self.flash - 0.05)
         if self.auto_hide and self.isVisible() and now > self.hide_at and not self._busy():
             self.hide()                              # done with the task -> go back to hiding
         if self.isVisible():
@@ -4363,7 +4345,6 @@ class Dog(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self.flash = 1.0
             self.open_chat()
 
     def contextMenuEvent(self, e):
@@ -4402,9 +4383,6 @@ class Dog(QWidget):
         m.addSeparator()
         m.addAction("📸 Screenshot", self.do_screenshot)
         m.addAction("📄 Convert PDF/Word → .md", self.pick_files)
-        m.addAction("🫧 Avatar: " + ("fluid orb → arc reactor" if self.avatar == "orb" else "arc reactor → fluid orb"),
-                    self.toggle_avatar)
-        m.addAction("⚡ Overload", lambda: self.on_heard("dance"))
         vm = style_menu(m.addMenu("🔊 Voice"))
         for k in VOICES:
             a = vm.addAction(k); a.setCheckable(True); a.setChecked(k == CURRENT["voice"])
@@ -4445,27 +4423,14 @@ class Dog(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        s, t = self.state, self.t
-        talking = time.time() < self.talk_until
-        cx = self.WIN_W / 2
-        cy = self.BUB_H + 108
-        if s == "dance":
-            cy -= abs(math.sin(t * 8)) * 8
-        else:
-            cy += math.sin(t * 1.5) * 3                       # gentle hover
+        if not self.core.isNull():
+            size = self.core.size().scaled(self.AV, self.AV, Qt.KeepAspectRatio)
+            cx = self.WIN_W / 2
+            cy = self.BUB_H + 108
+            rect = QRectF(cx - size.width() / 2, cy - size.height() / 2,
+                          size.width(), size.height())
+            p.drawPixmap(rect, self.core, QRectF(self.core.rect()))
         if self.file_motion is not None:
-            p.save()
-            p.translate(cx, cy)
-            p.rotate(self.file_motion.get("rotation", 0))
-            scale = self.file_motion.get("scale", 1.0)
-            p.scale(scale, scale)
-            p.translate(-cx, -cy)
-        if self.avatar == "reactor":
-            self._paint_reactor(p, cx, cy, s, t, talking)
-        else:
-            self._paint_orb(p, cx, cy, s, t, talking)
-        if self.file_motion is not None:
-            p.restore()
             p.setPen(QColor(95, 227, 240, 230))
             p.setFont(QFont("Segoe UI", 9, QFont.Bold))
             p.drawText(QRect(8, self.WIN_H - 28, self.WIN_W - 16, 20), Qt.AlignCenter,
@@ -4475,132 +4440,6 @@ class Dog(QWidget):
         else:
             self.draw_bubble(p)
         self.draw_timers(p)
-
-    def _paint_orb(self, p, cx, cy, s, t, talking):
-        """A soft, living blob: layered translucent shapes that breathe, swirl and pulse when Jarvis talks."""
-        tgt = (0.45 + 0.55 * abs(math.sin(t * 11))) if talking else 0.0
-        self._amp += (tgt - self._amp) * 0.22
-        amp = self._amp
-        base = {"idle": 44, "listening": 48, "think": 44, "happy": 47, "dance": 48, "sleep": 32}.get(s, 44)
-        speed = {"idle": 0.8, "listening": 2.0, "think": 3.2, "happy": 1.6, "dance": 4.2, "sleep": 0.3}.get(s, 0.8)
-        wob = ({"idle": 4.0, "listening": 6.5, "think": 5.5, "happy": 5.5, "dance": 9.0, "sleep": 1.8}.get(s, 4.0)
-               + 7 * amp + 6 * self.flash)
-        r = base * (1 + 0.03 * math.sin(t * speed * 1.6) + 0.07 * amp + 0.08 * self.flash)
-        fade = 0.5 if s == "sleep" else 1.0
-
-        def col(h, a):
-            c = QColor(h); c.setAlpha(max(0, min(255, int(a * fade)))); return c
-
-        def blob(rad, ph, w):
-            path, n = QPainterPath(), 90
-            for i in range(n + 1):
-                a = 2 * math.pi * i / n
-                rr = rad + w * (0.50 * math.sin(3 * a + t * speed + ph) + 0.32 * math.sin(2 * a - t * speed * 1.27 + ph * 1.7)
-                                + 0.22 * math.sin(5 * a + t * speed * 0.73 - ph))
-                pt = QPointF(cx + math.cos(a) * rr, cy + math.sin(a) * rr)
-                path.moveTo(pt) if i == 0 else path.lineTo(pt)
-            path.closeSubpath()
-            return path
-
-        gl = QRadialGradient(QPointF(cx, cy), r * 2.3)                      # soft halo
-        gl.setColorAt(0.0, col(ACC2, 85 + 60 * amp + 70 * self.flash)); gl.setColorAt(0.45, col(ACC2, 26))
-        gl.setColorAt(1.0, col(ACC2, 0))
-        p.setPen(Qt.NoPen); p.setBrush(QBrush(gl)); p.drawEllipse(QPointF(cx, cy), r * 2.3, r * 2.3)
-
-        if s == "listening" or talking:                                     # gentle ripples
-            for i in range(2):
-                ph = (t * 0.8 + i / 2) % 1.0
-                p.setPen(QPen(col(ACC1, (1 - ph) * 110), 1.6)); p.setBrush(Qt.NoBrush)
-                p.drawEllipse(QPointF(cx, cy), r * (1.2 + ph * 0.75), r * (1.2 + ph * 0.75))
-            p.setPen(Qt.NoPen)
-
-        g1 = QLinearGradient(cx - r, cy - r, cx + r, cy + r)
-        g1.setColorAt(0, col(ACC1, 235)); g1.setColorAt(1, col(ACC3, 235))
-        p.setBrush(QBrush(g1)); p.drawPath(blob(r, 0.0, wob))
-        g2 = QLinearGradient(cx + r, cy - r, cx - r, cy + r)
-        g2.setColorAt(0, col(ACC3, 150)); g2.setColorAt(1, col(ACC1, 150))
-        p.setBrush(QBrush(g2)); p.drawPath(blob(r * 0.92, 2.1, wob * 1.1))
-        p.setBrush(col("#FFFFFF", 60)); p.drawPath(blob(r * 0.55, 4.2, wob * 0.6))
-        p.setBrush(col("#FFFFFF", 95)); p.drawEllipse(QPointF(cx - r * 0.32, cy - r * 0.38), r * 0.26, r * 0.15)
-
-        if s == "think":                                                    # three little orbiting dots
-            for i in range(3):
-                a = t * 3.0 + i * 2.094
-                p.setBrush(col("#FFFFFF", 200))
-                p.drawEllipse(QPointF(cx + math.cos(a) * r * 1.6, cy + math.sin(a) * r * 1.6), 3.2, 3.2)
-        if s == "sleep":
-            p.setPen(col(ACC1, 170)); p.setFont(QFont("Segoe UI", 11, QFont.Bold))
-            for i in range(3):
-                off = (t * 14 + i * 14) % 40
-                p.drawText(QPointF(cx + r + 6 + i * 8, cy - r * 0.6 - off), "z")
-
-    def _paint_reactor(self, p, cx, cy, s, t, talking):
-        speed = {"idle": 1.6, "listening": 4.0, "think": 6.0, "happy": 5.0, "dance": 9.0, "sleep": 0.7}.get(s, 1.6)
-        pulse = 0.5 + 0.5 * math.sin(t * speed)
-        amp = abs(math.sin(t * 14)) if talking else 0.0
-        bright = {"idle": 55, "listening": 105, "think": 80, "happy": 90, "dance": 120, "sleep": 22}.get(s, 55)
-        glow_a = int(bright + 40 * pulse + 70 * self.flash + 40 * amp)
-        r_body = self.AV * 164 / 450                          # radius of the reactor disc inside the image
-
-        def cyan(a):
-            return QColor(95, 227, 240, max(0, min(255, int(a))))
-
-        g = QRadialGradient(QPointF(cx, cy), r_body * 1.75)
-        g.setColorAt(0.35, cyan(glow_a)); g.setColorAt(1.0, cyan(0))
-        p.setPen(Qt.NoPen); p.setBrush(QBrush(g))
-        p.drawEllipse(QPointF(cx, cy), r_body * 1.75, r_body * 1.75)
-
-        if s == "listening" or talking:
-            for i in range(3):
-                ph = (t * 0.9 + i / 3) % 1.0
-                rad = r_body * (1.05 + ph * 0.6)
-                p.setPen(QPen(cyan((1 - ph) * 170), 2)); p.setBrush(Qt.NoBrush)
-                p.drawEllipse(QPointF(cx, cy), rad, rad)
-
-        spin = {"think": -260, "dance": 300, "listening": 90, "sleep": 8}.get(s, 35)
-        ring_a = 60 if s == "sleep" else 170
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(cyan(ring_a), 2.2, Qt.SolidLine, Qt.RoundCap))
-        rr = QRectF(cx - r_body * 1.28, cy - r_body * 1.28, r_body * 2.56, r_body * 2.56)
-        for k in range(3):
-            p.drawArc(rr, int((t * spin + k * 120) * 16), 62 * 16)
-        p.setPen(QPen(cyan(ring_a * 0.5), 1.2, Qt.DashLine))
-        rr2 = QRectF(cx - r_body * 1.4, cy - r_body * 1.4, r_body * 2.8, r_body * 2.8)
-        p.drawArc(rr2, int(-t * spin * 0.6 * 16), 250 * 16)
-
-        scale = 1.0 + 0.025 * pulse + 0.05 * amp + 0.06 * self.flash
-        angle = {"think": t * 40, "dance": t * 260}.get(s, 0)
-        p.save()
-        p.translate(cx, cy); p.rotate(angle); p.scale(scale, scale)
-        p.setOpacity(0.5 if s == "sleep" else 1.0)
-        if not self.core.isNull():
-            p.drawPixmap(QRectF(-self.AV / 2, -self.AV / 2, self.AV, self.AV), self.core, QRectF(self.core.rect()))
-        else:                                                  # drawn fallback if dan_icon.png is missing
-            cg = QRadialGradient(QPointF(0, 0), r_body)
-            cg.setColorAt(0, QColor("#E8FDFF")); cg.setColorAt(0.6, QColor("#7FE8F2")); cg.setColorAt(1, QColor("#19A7D8"))
-            p.setPen(QPen(QColor("#0B5A7E"), 3)); p.setBrush(QBrush(cg)); p.drawEllipse(QPointF(0, 0), r_body, r_body)
-            tri = QPainterPath()
-            for k in range(3):
-                a = math.radians(-90 + k * 120)
-                pt = QPointF(math.cos(a) * r_body * 0.62, math.sin(a) * r_body * 0.62)
-                tri.moveTo(pt) if k == 0 else tri.lineTo(pt)
-            tri.closeSubpath()
-            p.setPen(QPen(QColor("#0B5A7E"), 3)); p.setBrush(QColor(255, 255, 255, 230)); p.drawPath(tri)
-        p.restore()
-
-        boost = 0.35 * amp + 0.5 * self.flash
-        if boost > 0.01:
-            p.setCompositionMode(QPainter.CompositionMode_Plus)
-            hg = QRadialGradient(QPointF(cx, cy), r_body * 0.9)
-            hg.setColorAt(0, QColor(160, 245, 255, int(170 * boost))); hg.setColorAt(1, QColor(95, 227, 240, 0))
-            p.setPen(Qt.NoPen); p.setBrush(QBrush(hg)); p.drawEllipse(QPointF(cx, cy), r_body * 0.9, r_body * 0.9)
-            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-
-        if s == "sleep":
-            p.setPen(QColor(95, 227, 240, 150)); p.setFont(QFont("Consolas", 11, QFont.Bold))
-            for i in range(3):
-                off = (t * 14 + i * 14) % 40
-                p.drawText(QPointF(cx + r_body + 6 + i * 8, cy - r_body * 0.6 - off), "z")
 
     def _bubble_shape(self, p, b):
         """Soft rounded speech bubble with two little 'thought' dots leading down to the orb."""

@@ -2445,8 +2445,6 @@ class Brain(QObject):
 
         if "joke" in t:
             return say(random.choice(self.JOKES))
-        if "dance" in t or "overload" in t:
-            return say("Arc reactor at maximum output.", "dance")
         if "sleep" in t or "good night" in t or "standby" in t or "stand by" in t:
             return say("Standing by.", "sleep")
         self.answer(raw, "chat", say)
