@@ -62,9 +62,9 @@ SYSTEM = platform.system()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-ICON_PNG = os.path.join(HERE, "jarvis_icon.png")
+ICON_PNG = os.path.join(HERE, "dan_icon.png")
 
-ICON_ICO = os.path.join(HERE, "jarvis_icon.ico")
+ICON_ICO = os.path.join(HERE, "dan_icon.ico")
 
 SHOT_DIR = os.path.join(os.path.expanduser("~"), "Pictures", "JarvisShots")
 
