@@ -4358,7 +4358,7 @@ class Dog(QWidget):
         p.setOpacity(0.5 if s == "sleep" else 1.0)
         if not self.core.isNull():
             p.drawPixmap(QRectF(-self.AV / 2, -self.AV / 2, self.AV, self.AV), self.core, QRectF(self.core.rect()))
-        else:                                                  # drawn fallback if jarvis_icon.png is missing
+        else:                                                  # drawn fallback if dan_icon.png is missing
             cg = QRadialGradient(QPointF(0, 0), r_body)
             cg.setColorAt(0, QColor("#E8FDFF")); cg.setColorAt(0.6, QColor("#7FE8F2")); cg.setColorAt(1, QColor("#19A7D8"))
             p.setPen(QPen(QColor("#0B5A7E"), 3)); p.setBrush(QBrush(cg)); p.drawEllipse(QPointF(0, 0), r_body, r_body)
