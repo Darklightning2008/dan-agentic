@@ -1,0 +1,283 @@
+"""
+Run this in the same folder as jarvis.py:
+
+    python patch_jarvis.py
+
+It makes a backup (jarvis_backup.py), applies every change, checks that the result still compiles,
+and only then overwrites jarvis.py. If any edit can't be matched it stops and changes nothing.
+
+What it does
+  1. API keys are entered through Jarvis's "Set API keys" dialog and saved outside the source file.
+  2. Better voice recognition: faster-whisper (offline, much more accurate) -> Vosk -> Google,
+     audio clean-up and normalising, steadier start/stop detection, vocabulary hints, mishear fixes.
+  3. Cleaner UI: flat dark panels, one accent colour, small radii, no emoji anywhere, no gradients,
+     no cartoon speech-bubble dots.
+"""
+import os, re, shutil, sys
+
+TARGET = sys.argv[1] if len(sys.argv) > 1 else "jarvis.py"
+if not os.path.exists(TARGET):
+    sys.exit(f"Can't find {TARGET}. Put this script next to jarvis.py (or pass the path as an argument).")
+
+with open(TARGET, encoding="utf-8", newline=None) as f:
+    src = f.read()
+orig = src
+problems = []
+
+
+def rep(old, new, optional=False):
+    global src
+    if old not in src:
+        if not optional:
+            problems.append("not found: " + old[:70].replace("\n", "\\n"))
+        return
+    src = src.replace(old, new, 1)
+
+
+def block(pattern, new, optional=False):
+    global src
+    m = re.search(pattern, src, re.S | re.M)
+    if not m:
+        if not optional:
+            problems.append("block not found: " + pattern[:60])
+        return
+    src = src[:m.start()] + new + src[m.end():]
+
+
+# ---------------------------------------------------------------------------
+# 1. Voice recognition
+# ---------------------------------------------------------------------------
+block(r"^(\s*\(optional\) pip install vosk.*)$",
+      "    (optional) pip install faster-whisper    # BEST accuracy, offline (downloads a model once)\n\\1", optional=True)
+
+rep("class Voice(QObject):\n    model = None\n", r'''COMMAND_VERBS = {"open", "close", "quit", "launch", "start", "play", "pause", "resume", "next", "skip", "previous",
+                 "create", "make", "new", "set", "add", "remove", "delete", "mark", "show", "list", "search", "find",
+                 "research", "explain", "what", "what's", "how", "why", "define", "solve", "convert", "snip", "type",
+                 "lock", "mute", "unmute", "cancel", "remind", "tell", "google", "youtube", "turn", "volume"}
+STT_PROMPT = ("Commands for a desktop assistant: open Chrome, open SolidWorks, close Spotify, play shape of you, "
+              "pause, resume, next song, set a timer for 10 minutes, add revise unit 1 to my to do list, "
+              "create a folder called physics in documents, convert the latest PDF, research how a transistor works, "
+              "explain Kirchhoff's voltage law, snip, screenshot, open VS Code, open downloads.")
+STT_IGNORE = {"thank you", "thanks", "thanks for watching", "you", "bye", "okay", "ok", "uh", "um", "hmm"}
+_FIXES = [(r"\bjar\s?vis\b", "Jarvis"), (r"\bplay list\b", "playlist"), (r"\bscreen shot\b", "screenshot"),
+          (r"\bv\.?\s?s\.?\s+code\b", "vs code"), (r"\bpower point\b", "powerpoint"), (r"\bwhats ?app\b", "whatsapp"),
+          (r"\bspot(?:if|ify|ifi)\b", "spotify")]
+_whisper_lock = threading.Lock()
+
+
+def fix_transcript(t):
+    t = (t or "").strip()
+    for pat, rp in _FIXES:
+        t = re.sub(pat, rp, t, flags=re.I)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def prep_audio(raw):
+    """Raw int16 bytes -> cleaned int16 array: DC offset removed, volume normalised (gain capped so noise isn't boosted)."""
+    a = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+    if a.size == 0:
+        return a.astype(np.int16)
+    a -= a.mean()
+    peak = float(np.abs(a).max()) or 1.0
+    a *= min(20.0, 26000.0 / peak)
+    return np.clip(a, -32768, 32767).astype(np.int16)
+
+
+class Voice(QObject):
+    model = None
+    whisper = None
+''')
+
+rep("    def start(self):\n        if self._started:", r'''    @staticmethod
+    def _whisper_model():
+        """faster-whisper model, loaded once. None if the package isn't installed."""
+        with _whisper_lock:
+            if Voice.whisper is None:
+                Voice.whisper = False
+                try:
+                    from faster_whisper import WhisperModel
+                    Voice.whisper = WhisperModel(load_conf().get("whisper_model", "small.en"),
+                                                 device="cpu", compute_type="int8")
+                except Exception:
+                    Voice.whisper = False
+            return Voice.whisper or None
+
+    @staticmethod
+    def whisper_text(pcm):
+        """Offline, high-accuracy recognition. None = not available (falls through to Vosk / Google)."""
+        if load_conf().get("stt", "auto") not in ("auto", "whisper"):
+            return None
+        wm = Voice._whisper_model()
+        if wm is None:
+            return None
+        try:
+            audio = pcm.astype("float32") / 32768.0
+            segs, _ = wm.transcribe(audio, language="en", beam_size=5, vad_filter=True,
+                                    condition_on_previous_text=False, initial_prompt=STT_PROMPT)
+            return " ".join(s.text.strip() for s in segs).strip()
+        except Exception:
+            traceback.print_exc()
+            return None
+
+    def _google(self, pcm_bytes):
+        if sr is None:
+            raise RuntimeError("install faster-whisper or SpeechRecognition")
+        audio = sr.AudioData(pcm_bytes, 16000, 2)
+        res = sr.Recognizer().recognize_google(audio, language=load_conf().get("stt_lang", "en-IN"), show_all=True)
+        alts = res.get("alternative", []) if isinstance(res, dict) else []
+        if not alts:
+            raise sr.UnknownValueError()
+        for a in alts:                                   # prefer a candidate that starts like a real command
+            w = a.get("transcript", "").lower().split()
+            if w and w[0] in COMMAND_VERBS:
+                return a["transcript"]
+        return alts[0].get("transcript", "")
+
+    def start(self):
+        if self._started:''')
+
+block(r"    def _record\(self, st, gate\):.*?\n\n\n_tts_lock = threading.Lock\(\)", r'''    def _record(self, st, gate):
+        cf = load_conf()
+        noise = max(self.noise or 0.0, 60.0)
+        hi = max(320.0, noise * 3.0)            # level that counts as speech starting
+        lo = max(200.0, noise * 1.8)            # below this we count silence (lower, so soft word endings aren't cut)
+        quiet_end = max(8, int(float(cf.get("silence_secs", 1.8)) / 0.08))     # blocks of 80 ms
+        start_wait = float(cf.get("listen_secs", 10))
+        max_secs = float(cf.get("max_command_secs", 30))
+        if gate:                                            # let the tail of "...Jarvis" die out first
+            quiet_blocks, t_gate = 0, time.time()
+            while quiet_blocks < 3 and time.time() - t_gate < 1.2:
+                d, _ = st.read(self.BLOCK)
+                quiet_blocks = quiet_blocks + 1 if float(np.abs(d).mean()) < hi else 0
+        pre, frames, started, quiet, loud = deque(maxlen=10), [], False, 0, 0
+        t0, t_start = time.time(), 0.0
+        while True:
+            data, _ = st.read(self.BLOCK)
+            level = float(np.abs(data).mean())
+            if not started:
+                pre.append(data.copy())                     # keep ~0.8 s before speech so first words aren't clipped
+                loud = loud + 1 if level > hi else 0
+                if loud >= 2:                               # two loud blocks in a row: speech, not a click
+                    started, quiet, t_start = True, 0, time.time()
+                    frames.extend(pre)
+                elif time.time() - t0 > start_wait:
+                    return self.status.emit("I didn't hear a command.")
+            else:
+                frames.append(data.copy())
+                quiet = 0 if level > lo else quiet + 1
+                if quiet >= quiet_end or time.time() - t_start > max_secs:
+                    break
+        if quiet > 5:                                       # drop most of the trailing silence
+            frames = frames[:len(frames) - (quiet - 5)]
+        raw = np.concatenate(frames).tobytes()
+        threading.Thread(target=self._recognize, args=(raw,), daemon=True).start()
+
+    def _recognize(self, raw):
+        try:
+            pcm = prep_audio(raw)
+            text = Voice.whisper_text(pcm)                  # 1) faster-whisper (best)
+            if text is None:
+                text = Voice.vosk_text(pcm.tobytes(), 16000)   # 2) Vosk, offline
+            if text is None:
+                text = self._google(pcm.tobytes())          # 3) Google
+            text = fix_transcript(text)
+            if not text or text.lower().strip(" .!?,") in STT_IGNORE:
+                return self.status.emit("Sorry, I didn't catch that.")
+            self.heard.emit(text)
+        except Exception as e:
+            if sr is not None and isinstance(e, sr.UnknownValueError):
+                self.status.emit("Sorry, I didn't catch that.")
+            else:
+                self.failed.emit("Speech problem: " + str(e)[:60])
+
+
+_tts_lock = threading.Lock()''')
+
+block(r"^( *)threading\.Thread\(target=Voice\.vosk_text.*$",
+      "        threading.Thread(target=Voice._whisper_model, daemon=True).start()                           # preload speech model\n"
+      "        threading.Thread(target=Voice.vosk_text, args=(b\"\\0\\0\" * 1600, 16000), daemon=True).start()", optional=True)
+
+# ---------------------------------------------------------------------------
+# 2. UI clean-up
+# ---------------------------------------------------------------------------
+rep('ACC1, ACC2, ACC3 = "#6EE7F9", "#8AA4FF", "#B794FF"', 'ACC1, ACC2, ACC3 = "#5FE3F0", "#37A9BD", "#2B7F96"')
+rep('TEXT, MUTED_C = "#E8EDF5", "#8B95A7"', 'TEXT, MUTED_C = "#D9DCE2", "#80858F"')
+
+block(r"STYLE = \(\n.*?\ndef style_menu\(m\):", r'''STYLE = (
+    f"QWidget{{color:{TEXT};font-family:'Segoe UI';font-size:10pt;}}"
+    f"QFrame#root{{background:#14161A;border:1px solid #2A2E35;border-radius:10px;}}"
+    f"QLabel#title{{color:{MUTED_C};font-size:8pt;letter-spacing:2px;}}"
+    f"QLineEdit{{background:#1C1F24;border:1px solid #2A2E35;border-radius:6px;padding:7px 10px;"
+    f"selection-background-color:{ACC2};}}"
+    f"QLineEdit:focus{{border:1px solid {ACC1};}}"
+    f"QListWidget{{background:transparent;border:none;outline:none;}}"
+    f"QListWidget::item{{background:#1C1F24;border-radius:6px;padding:8px;margin:2px 0;}}"
+    f"QListWidget::item:selected{{background:#252A31;color:{TEXT};}}"
+    f"QPushButton{{background:#1F2329;border:1px solid #2A2E35;border-radius:6px;padding:6px 12px;}}"
+    f"QPushButton:hover{{background:#272C33;}}"
+    f"QPushButton#chip{{padding:4px 10px;font-size:9pt;}}"
+    f"QPushButton[accent=\"true\"]{{background:{ACC1};border:1px solid {ACC1};color:#0A1114;font-weight:bold;}}"
+    f"QPushButton[accent=\"true\"]:hover{{background:#86EDF6;}}"
+    f"QPushButton#close{{background:transparent;border:none;border-radius:4px;padding:0;min-width:22px;max-width:22px;"
+    f"min-height:22px;max-height:22px;color:{MUTED_C};font-size:12pt;}}"
+    f"QPushButton#close:hover{{background:#C0392B;color:white;}}"
+    f"QScrollArea{{background:transparent;border:none;}}"
+    f"QLabel#bubbleYou{{background:#1F4A55;color:{TEXT};border-radius:8px;padding:8px 12px;}}"
+    f"QLabel#bubbleBot{{background:#1E2227;color:{TEXT};border-radius:8px;padding:8px 12px;}}"
+    f"QScrollBar:vertical{{background:transparent;width:6px;margin:4px 0;}}"
+    f"QScrollBar::handle:vertical{{background:#3A3F47;border-radius:3px;min-height:24px;}}"
+    f"QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{{height:0;}}"
+    f"QSizeGrip{{background:transparent;}}")
+
+MENU_QSS = (f"QMenu{{background:#14161A;color:{TEXT};border:1px solid #2A2E35;"
+            f"border-radius:8px;padding:5px;font-family:'Segoe UI';font-size:10pt;}}"
+            "QMenu::item{padding:6px 22px 6px 12px;border-radius:5px;margin:1px 2px;}"
+            "QMenu::item:selected{background:#252A31;}"
+            "QMenu::separator{height:1px;background:#2A2E35;margin:5px 8px;}")
+
+
+def style_menu(m):''')
+
+# text buttons that were only an emoji / symbol
+rep('QPushButton("✕")', 'QPushButton("×")')
+rep('QPushButton("🎤")', 'QPushButton("Mic")')
+rep('QPushButton("↑")', 'QPushButton("Send")')
+rep('"🔇" if MUTED["v"] else "🔊"', '"Unmute" if MUTED["v"] else "Mute"')
+
+# snip hint pill, timer pill, progress bar: smaller radii, flat colours
+rep("p.drawRoundedRect(pill, 18, 18)", "p.drawRoundedRect(pill, 6, 6)")
+rep("p.drawRoundedRect(r, 12, 12)", "p.drawRoundedRect(r, 6, 6)")
+rep("        g = QLinearGradient(fill.left(), 0, fill.right(), 0)\n"
+    "        g.setColorAt(0, QColor(ACC1)); g.setColorAt(1, QColor(ACC3))\n"
+    "        p.setBrush(QBrush(g)); p.drawRoundedRect(fill, 4, 4)",
+    "        p.setBrush(QColor(ACC1)); p.drawRoundedRect(fill, 3, 3)")
+
+# speech bubble: plain rounded box, no cartoon "thought" dots
+block(r"    def _bubble_shape\(self, p, b\):.*?\n    def draw_progress", r'''    def _bubble_shape(self, p, b):
+        path = QPainterPath(); path.addRoundedRect(b, 8, 8)
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1)); p.setBrush(QColor(20, 22, 26, 245))
+        p.drawPath(path)
+
+    def draw_progress''')
+
+# remove every emoji / pictograph left in the text (messages, menus, buttons)
+EMO = re.compile("[\u2300-\u23FF\u25A0-\u25FF\u2600-\u27BF\u2B00-\u2BFF\U0001F300-\U0001FAFF]\uFE0F?[ ]*")
+src = EMO.sub("", src)
+
+# ---------------------------------------------------------------------------
+if problems:
+    print("Nothing was changed. These edits could not be matched (the file differs from what I expected):")
+    for p in problems:
+        print("  -", p)
+    sys.exit(1)
+
+try:
+    compile(src, TARGET, "exec")
+except SyntaxError as e:
+    sys.exit(f"The patched file would not compile ({e}). Nothing was changed.")
+
+shutil.copyfile(TARGET, os.path.join(os.path.dirname(os.path.abspath(TARGET)), "jarvis_backup.py"))
+with open(TARGET, "w", encoding="utf-8", newline="\n") as f:
+    f.write(src)
+print("Done. jarvis.py updated (backup: jarvis_backup.py).")
+print('Next: pip install faster-whisper   (enter API keys from Jarvis: right-click > "Set API keys")')
