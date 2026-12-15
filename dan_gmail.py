@@ -91,7 +91,7 @@ def _credentials():
     with _LOCK:
         credentials = _read_saved_credentials(Credentials)
         if credentials is None:
-            raise RuntimeError("Gmail isn't connected yet. Right-click Jarvis and choose Set up Gmail.")
+            raise RuntimeError("Gmail isn't connected yet. Right-click DAN and choose Set up Gmail.")
         if not credentials.has_scopes(SCOPES):
             raise RuntimeError("Gmail permissions changed. Set up Gmail again to approve the requested permissions.")
         if credentials.expired and credentials.refresh_token:
@@ -178,7 +178,7 @@ def save_summary_file(desktop, messages, summary):
         suffix = 1
         while True:
             extra = "" if suffix == 1 else f"_{suffix}"
-            destination = os.path.join(root, f"Jarvis_Email_Summary_{stamp}{extra}.md")
+            destination = os.path.join(root, f"DAN_Email_Summary_{stamp}{extra}.md")
             if not os.path.exists(destination):
                 break
             suffix += 1
@@ -216,7 +216,7 @@ def send_message(recipient, subject, body):
 
 def disconnect_account():
     if os.name == "nt":
-        raise RuntimeError("Remove the Jarvis/gmail_oauth_token entry from Windows Credential Manager.")
+        raise RuntimeError("Remove the legacy Gmail OAuth entry from Windows Credential Manager, then reconnect.")
     token_path = _token_path()
     with _LOCK:
         try:

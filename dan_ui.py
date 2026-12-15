@@ -1,6 +1,7 @@
 """Qt windows and the desktop orb interface."""
 
 import importlib.util
+import copy
 import queue
 import re
 import subprocess
@@ -268,7 +269,7 @@ class ProjectBuilderWindow(Panel):
 
         self.body.addWidget(QLabel("Extra context (optional — paste requirements or examples here)"))
         self.context = QPlainTextEdit()
-        self.context.setPlaceholderText("Add or paste context Jarvis should use for this project.")
+        self.context.setPlaceholderText("Add or paste context DAN should use for this project.")
         self.body.addWidget(self.context, 1)
 
         actions = QHBoxLayout()
@@ -448,7 +449,7 @@ class ProjectBuilderWindow(Panel):
             return
         index_file = os.path.join(self.project["folder"], "index.html")
         if not os.path.isfile(index_file) or not webbrowser.open(Path(index_file).resolve().as_uri()):
-            self.status.setText("The website was saved, but Jarvis couldn't open its preview.")
+            self.status.setText("The website was saved, but DAN couldn't open its preview.")
 
 
 class CodingSignals(QObject):
@@ -488,7 +489,7 @@ class CodingAssistantWindow(Panel):
 
         file_row = QHBoxLayout()
         self.file_path = QLineEdit()
-        self.file_path.setPlaceholderText("Select a source file — Jarvis detects its language")
+        self.file_path.setPlaceholderText("Select a source file — DAN detects its language")
         file_row.addWidget(self.file_path, 1)
         choose = QPushButton("Choose file")
         choose.clicked.connect(self._choose_file)
@@ -542,7 +543,7 @@ class CodingAssistantWindow(Panel):
 
         self.request = QPlainTextEdit()
         self.request.setMaximumHeight(88)
-        self.request.setPlaceholderText("Describe the change you want Jarvis to make")
+        self.request.setPlaceholderText("Describe the change you want DAN to make")
         self.body.addWidget(self.request)
         actions = QHBoxLayout()
         self.generate_button = QPushButton("Suggest changes")
@@ -561,7 +562,7 @@ class CodingAssistantWindow(Panel):
         self.diff.setReadOnly(True)
         self.diff.setFont(QFont("Consolas", 9))
         self.diff.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.diff.setPlaceholderText("Jarvis's proposed diff will appear here. Nothing is written until you apply it.")
+        self.diff.setPlaceholderText("DAN's proposed diff will appear here. Nothing is written until you apply it.")
         self.body.addWidget(self.diff, 1)
         self.busy_indicator = QProgressBar()
         self.busy_indicator.setRange(0, 0)
@@ -587,7 +588,7 @@ class CodingAssistantWindow(Panel):
         folder = QFileDialog.getExistingDirectory(self, "Choose project folder for context", self.context_folder.text())
         if folder:
             self.context_folder.setText(folder)
-            self.status.setText("Project context enabled. Jarvis will include up to 16 small neighboring source files.")
+            self.status.setText("Project context enabled. DAN will include up to 16 small neighboring source files.")
 
     def _refresh_skills(self, checked_ids=None):
         if checked_ids is None:
@@ -699,8 +700,8 @@ class CodingAssistantWindow(Panel):
         box = QMessageBox(self)
         box.setWindowTitle("Apply reviewed code change")
         box.setIcon(QMessageBox.Warning)
-        box.setText(f"Apply Jarvis's proposed change to {os.path.basename(self.proposal['path'])}?")
-        box.setInformativeText("Jarvis will save a backup first. You can roll back later if the file hasn't changed again.")
+        box.setText(f"Apply DAN's proposed change to {os.path.basename(self.proposal['path'])}?")
+        box.setInformativeText("DAN will save a backup first. You can roll back later if the file hasn't changed again.")
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
         box.button(QMessageBox.Yes).setText("Apply edit")
         if box.exec() != QMessageBox.Yes:
@@ -721,7 +722,7 @@ class CodingAssistantWindow(Panel):
         box.setWindowTitle("Roll back code edit")
         box.setIcon(QMessageBox.Warning)
         box.setText(f"Restore {os.path.basename(record.get('path', 'source file'))} to its saved version?")
-        box.setInformativeText("Rollback stops if the file has changed since Jarvis applied the edit.")
+        box.setInformativeText("Rollback stops if the file has changed since DAN applied the edit.")
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
         box.button(QMessageBox.Yes).setText("Restore backup")
         if box.exec() != QMessageBox.Yes:
@@ -746,9 +747,9 @@ class AgentManagerSignals(QObject):
 
 
 class AgentManagerWindow(Panel):
-    """Create specialist profiles that Jarvis can route explicit tasks to."""
+    """Create specialist profiles that DAN can route explicit tasks to."""
     def __init__(self, dog):
-        super().__init__("JARVIS AGENT STUDIO", (940, 800), "agent_studio")
+        super().__init__("DAN AGENT STUDIO", (940, 800), "agent_studio")
         self.setWindowFlags(Qt.Window)
         self.setMinimumSize(760, 660)
         icon_path = ICON_ICO if os.path.exists(ICON_ICO) else ICON_PNG
@@ -762,8 +763,8 @@ class AgentManagerWindow(Panel):
         self.signals.finished.connect(self._finished)
 
         self.body.addWidget(QLabel(
-            "Specialist agents are profiles Jarvis can call for a task. They answer or draft plans; "
-            "actions still go through Jarvis's existing review and confirmation steps."))
+            "Specialist agents are profiles DAN can call for a task. They answer or draft plans; "
+            "actions still go through DAN's existing review and confirmation steps."))
         example = QLabel("Try: ‘Ask my diagnostics agent to explain this error’ or ‘Ask my stock news and finance agent for today's company news.’")
         example.setWordWrap(True)
         self.body.addWidget(example)
@@ -853,6 +854,7 @@ class AgentManagerWindow(Panel):
             return
         agent = self.agents[row]
         self.agent_id = agent["id"]
+        self.result.clear()
         self.name.setText(agent["name"])
         self.description.setText(agent["description"])
         self.instructions.setPlainText(agent["instructions"])
@@ -864,6 +866,7 @@ class AgentManagerWindow(Panel):
     def _new_agent(self):
         self.agent_list.clearSelection()
         self.agent_id = None
+        self.result.clear()
         self.name.clear()
         self.description.clear()
         self.instructions.clear()
@@ -899,7 +902,7 @@ class AgentManagerWindow(Panel):
             self.status.setText("Couldn't save this agent: " + str(error))
             return
         self._refresh_list(agent_id)
-        self.status.setText(f"Saved '{name}'. Ask Jarvis: ‘Ask my {name.lower()} agent to …’")
+        self.status.setText(f"Saved '{name}'. Ask DAN: ‘Ask my {name.lower()} agent to …’")
 
     def _delete_agent(self):
         agent = next((item for item in self.agents if item["id"] == self.agent_id), None)
@@ -924,9 +927,10 @@ class AgentManagerWindow(Panel):
             self.status.setText("Describe a task for the selected agent first.")
             return
         self.busy = True
+        self.result.clear()
         self.run_button.setEnabled(False)
         self.activity.show()
-        self.status.setText("Jarvis is routing this task to the selected agent…")
+        self.status.setText("DAN is routing this task to the selected agent…")
         agent_id = self.agent_id
         def run():
             try:
@@ -945,6 +949,7 @@ class AgentManagerWindow(Panel):
             self.result.setPlainText(value)
             self.status.setText("Agent finished. Review its response before taking action.")
         else:
+            self.result.clear()
             self.status.setText("Agent couldn't complete that task: " + str(value))
 
     def closeEvent(self, event):
@@ -974,7 +979,7 @@ class WorkflowBuilderWindow(Panel):
         self.signals.notification.connect(self._notify)
         self.signals.finished.connect(self._finished)
 
-        self.body.addWidget(QLabel("Describe a workflow for Jarvis to draft"))
+        self.body.addWidget(QLabel("Describe a workflow for DAN to draft"))
         self.request = QPlainTextEdit()
         self.request.setPlaceholderText("Example: Open my study website, wait 2 seconds, then remind me to review notes.")
         self.request.setMaximumHeight(70)
@@ -1484,8 +1489,20 @@ class GraphWorkflowBuilderWindow(Panel):
         if kind == "manual_trigger":
             return cfg
         if kind == "schedule_trigger":
-            value, ok = QInputDialog.getInt(self, "Schedule trigger", "Run every N minutes:",
-                                            cfg.get("interval_minutes", 60), 1, 10080)
+            modes = ["Every N minutes", "Daily at a local time"]
+            mode_index = 1 if cfg.get("schedule_type") == "daily" else 0
+            mode, ok = QInputDialog.getItem(
+                self, "Schedule trigger", "Schedule type:", modes, mode_index, False)
+            if not ok:
+                return None
+            if mode == modes[1]:
+                value, ok = QInputDialog.getText(
+                    self, "Daily schedule", "Local time (24-hour HH:MM):",
+                    text=cfg.get("time", "09:00"))
+                return {"schedule_type": "daily", "time": value.strip()} if ok else None
+            value, ok = QInputDialog.getInt(
+                self, "Schedule trigger", "Run every N minutes:",
+                cfg.get("interval_minutes", 60), 1, 10080)
             return {"interval_minutes": value} if ok else None
         if kind == "file_trigger":
             path = QFileDialog.getExistingDirectory(self, "Choose a folder to watch", cfg.get("path", _HOME))
@@ -1506,7 +1523,7 @@ class GraphWorkflowBuilderWindow(Panel):
             value, ok = QInputDialog.getText(self, "Create folder", "Folder name on Desktop:", text=cfg.get("name", ""))
             return {"name": value.strip()} if ok else None
         if kind == "wait":
-            value, ok = QInputDialog.getInt(self, "Wait", "Seconds (1–300):", cfg.get("seconds", 5), 1, 300)
+            value, ok = QInputDialog.getInt(self, "Wait", "Seconds (1–900):", cfg.get("seconds", 5), 1, 900)
             return {"seconds": value} if ok else None
         if kind == "notify":
             value, ok = QInputDialog.getText(self, "Notification", "Message ({{nodeid.key}} references allowed):",
@@ -1687,14 +1704,20 @@ class GraphWorkflowBuilderWindow(Panel):
         self.workflow["name"] = self.name.text().strip()
         index = self.saved.currentIndex()
         selected_id = self.saved.itemData(index)
+        original_workflows = copy.deepcopy(self.workflows)
+        original_workflow = copy.deepcopy(self.workflow)
         try:
             workflow = dan_workflows.validate_workflow(self.workflow)
+            duplicate = next((old for old in self.workflows
+                              if old["name"].casefold() == workflow["name"].casefold()
+                              and old["id"] != selected_id), None)
+            if duplicate:
+                raise ValueError(f"A workflow named '{workflow['name']}' already exists.")
             match = next((i for i, old in enumerate(self.workflows)
-                          if old["id"] == selected_id or old["name"].casefold() == workflow["name"].casefold()), None)
+                          if old["id"] == selected_id), None)
             if match is None:
                 self.workflows.append(workflow)
             else:
-                workflow["id"] = self.workflows[match]["id"]
                 self.workflows[match] = workflow
             self.workflows = dan_workflows.save_workflows(_HOME, self.workflows)
             self.workflow = workflow
@@ -1703,6 +1726,9 @@ class GraphWorkflowBuilderWindow(Panel):
             self._refresh_history()
             return True
         except (ValueError, OSError) as error:
+            self.workflows = original_workflows
+            self.workflow = original_workflow
+            self._refresh_saved(selected_id)
             self.status.setText(str(error))
             return False
 
@@ -1724,7 +1750,7 @@ class GraphWorkflowBuilderWindow(Panel):
         box.setText(f"Enable '{self.name.text()}'?")
         extra = (" AI agent nodes send their input to your configured AI provider." if any(
             node["type"] == "ai_agent" for node in self.workflow["nodes"]) else "")
-        box.setInformativeText("Jarvis will start this workflow from its schedule or watched-folder trigger. "
+        box.setInformativeText("DAN will start this workflow from its schedule or watched-folder trigger. "
                                "Review the nodes first." + extra)
         box.setDetailedText(details)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
@@ -1748,7 +1774,7 @@ class GraphWorkflowBuilderWindow(Panel):
             return
         try:
             dan_workflows.save_credential(_HOME, name, secret)
-            self.status.setText(f"Credential '{name.strip()}' saved in Jarvis's OS secret store. It won't be sent to the AI model.")
+            self.status.setText(f"Credential '{name.strip()}' saved in DAN's OS secret store. It won't be sent to the AI model.")
         except (ValueError, OSError, RuntimeError) as error:
             self.status.setText(str(error))
 
@@ -1829,6 +1855,9 @@ class GraphWorkflowBuilderWindow(Panel):
             self.dog.workflow_runner.run(workflow, record.get("input_data", {}))
 
     def _execution_finished(self, execution):
+        if execution.get("run_source") == "automatic":
+            self._refresh_history()
+            return
         self.busy = False
         self.run_button.setEnabled(True)
         status = execution.get("status", "unknown")
@@ -1845,7 +1874,7 @@ class N8nSignals(QObject):
 
 
 class N8nWindow(Panel):
-    """Connect Jarvis to n8n and inspect workflows and executions."""
+    """Connect DAN to n8n and inspect workflows and executions."""
     def __init__(self, dog):
         super().__init__("N8N WORKFLOWS", (720, 900), "n8n_panel")
         self.dog = dog
@@ -1855,7 +1884,7 @@ class N8nWindow(Panel):
         self.signals.completed.connect(self._completed)
         self.signals.failed.connect(self._failed)
 
-        self.body.addWidget(QLabel("Connect Jarvis to your n8n instance"))
+        self.body.addWidget(QLabel("Connect DAN to your n8n instance"))
         self.url = QLineEdit()
         self.url.setPlaceholderText("http://localhost:5678 or https://your-n8n-host")
         self.body.addWidget(self.url)
@@ -1883,13 +1912,13 @@ class N8nWindow(Panel):
         row.addWidget(open_editor)
         self.body.addLayout(row)
 
-        self.body.addWidget(QLabel("Describe a workflow for Jarvis to draft in n8n"))
+        self.body.addWidget(QLabel("Describe a workflow for DAN to draft in n8n"))
         self.request = QPlainTextEdit()
         self.request.setPlaceholderText("Describe the trigger, the apps or data to use, and what should happen.")
         self.request.setMaximumHeight(66)
         self.body.addWidget(self.request)
         ai_row = QHBoxLayout()
-        draft_button = QPushButton("Draft with Jarvis")
+        draft_button = QPushButton("Draft with DAN")
         draft_button.clicked.connect(self._draft)
         ai_row.addWidget(draft_button)
         create_button = QPushButton("Review and save inactive draft")
@@ -1942,7 +1971,7 @@ class N8nWindow(Panel):
             dan_n8n.save_connection(self.url.text(), self.api_key.text())
             self.api_key.clear()
             self.status.setText("Connection saved. " +
-                                ("Jarvis stored the API key securely." if key_supplied
+                                ("DAN stored the API key securely." if key_supplied
                                  else "The saved API key was left unchanged."))
         except (ValueError, OSError, RuntimeError) as error:
             self.status.setText(str(error))
@@ -1977,7 +2006,7 @@ class N8nWindow(Panel):
             self.status.setText("Describe what the workflow should do first.")
             return
         self.busy = True
-        self.status.setText("Jarvis is drafting an n8n workflow...")
+        self.status.setText("DAN is drafting an n8n workflow...")
         def task():
             try:
                 result = dan_n8n.draft_workflow(request)
@@ -2327,7 +2356,7 @@ class ChatMessage(QWidget):
 
 class ChatWindow(Panel):
     def __init__(self, dog):
-        super().__init__("JARVIS", (470, 700), "chat")
+        super().__init__("DAN", (470, 700), "chat")
         self.setMinimumSize(420, 560)
         self.dog = dog
         self.messages = []
@@ -2417,7 +2446,7 @@ class ChatWindow(Panel):
         self.inp.setStyleSheet(
             "QPlainTextEdit { background-color: rgba(0, 0, 0, 0); border: none; "
             "color: #E8EDF5; padding: 7px 10px; selection-background-color: #5369A8; }")
-        self.inp.setPlaceholderText("Message Jarvis…  ·  Shift+Enter for a new line")
+        self.inp.setPlaceholderText("Message DAN…  ·  Shift+Enter for a new line")
         self.inp.setMinimumHeight(42)
         self.inp.setMaximumHeight(112)
         self.inp.textChanged.connect(self._resize_composer)
@@ -2604,7 +2633,7 @@ class Dog(QWidget):
         self.state_until = 0
         self.drag = None
         self.moved = False
-        self.auto_hide = bool(load_conf().get("auto_hide", True))   # hide the orb when Jarvis is idle
+        self.auto_hide = bool(load_conf().get("auto_hide", True))   # hide the orb when DAN is idle
         self.hide_at = time.time() + 8
 
         self.chat_log = []               # [(role, text)]
@@ -2669,7 +2698,7 @@ class Dog(QWidget):
             learning_action.setChecked(bool(load_conf().get("learning_capture_enabled", False)))
             learning_action.toggled.connect(self.set_learning_capture)
             tm.addAction("🗂 Review / export learning examples", self.review_learning_examples)
-            tm.addAction("👁 Show / hide Jarvis", lambda: self.reveal(30) if not self.isVisible() else self.hide())
+            tm.addAction("👁 Show / hide DAN", lambda: self.reveal(30) if not self.isVisible() else self.hide())
             ah = tm.addAction("🙈 Hide when idle"); ah.setCheckable(True); ah.setChecked(self.auto_hide)
             ah.triggered.connect(lambda c=False: self.set_auto_hide(bool(c)))
             tm.addSeparator()
@@ -2679,7 +2708,7 @@ class Dog(QWidget):
             self.tray.show()
 
         self.timer = QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(33)
-        self.say_bubble("Online. Say 'Hey Jarvis', or double-click me to chat.", 6)
+        self.say_bubble("DAN is online. Use Listen now or double-click to chat.", 6)
         QTimer.singleShot(1000, self._show_voice_initializing)
 
     # --- behaviour ---------------------------------------------------------
@@ -2766,7 +2795,7 @@ class Dog(QWidget):
         box = QMessageBox(self)
         box.setWindowTitle("Confirm package installation")
         box.setIcon(QMessageBox.Warning)
-        box.setText(f"Install {package} into Jarvis's Python environment?")
+        box.setText(f"Install {package} into DAN's Python environment?")
         box.setInformativeText("This downloads and installs the selected package and its dependencies. "
                                "No arbitrary terminal commands will run.")
         box.setDetailedText(sys.executable)
@@ -2795,7 +2824,7 @@ class Dog(QWidget):
         box = QMessageBox(self)
         box.setWindowTitle("Confirm package installation")
         box.setIcon(QMessageBox.Warning)
-        box.setText(f"Install {package} into Jarvis's Python environment?")
+        box.setText(f"Install {package} into DAN's Python environment?")
         box.setInformativeText("This downloads package code from PyPI and runs its installer. Only continue if you trust this package.")
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         box.button(QMessageBox.Yes).setText("Install package")
@@ -2861,7 +2890,7 @@ class Dog(QWidget):
         box = QMessageBox(self)
         box.setWindowTitle("WhatsApp Web call summaries")
         box.setIcon(QMessageBox.Information)
-        box.setText("JARVIS is ready to receive local call audio.")
+        box.setText("DAN is ready to receive local call audio.")
         box.setInformativeText(
             "Load the whatsapp_extension folder as an unpacked extension in Chrome or Edge, then enter the "
             "pairing details in the extension's Options page. Pin it to the browser toolbar. For each call, "
@@ -2912,8 +2941,8 @@ class Dog(QWidget):
             self.on_reply(f"Couldn't install {package}: {error}", "sad",
                           f"I couldn't install {package}.")
             return
-        self.on_reply(f"Installed {package}. Restart Jarvis if it was unavailable before.",
-                      "happy", f"Installed {package}. Restart Jarvis if needed.")
+        self.on_reply(f"Installed {package}. Restart DAN if it was unavailable before.",
+                      "happy", f"Installed {package}. Restart DAN if needed.")
 
     def on_voice_status(self, m):
         if self.state == "listening" and "didn't" in m.lower():     # nothing heard -> stop looking busy
@@ -2940,7 +2969,7 @@ class Dog(QWidget):
         self.submit(text, quote=True)
 
     def submit(self, text, quote=True):
-        """Send what the user typed/said to Jarvis (with a waiting screen snip, if any)."""
+        """Send what the user typed/said to DAN (with a waiting screen snip, if any)."""
         self.chat_log.append(("you", text))
         self.last_learning_prompt = text
         self.reveal(10)
@@ -3082,7 +3111,7 @@ class Dog(QWidget):
             QMessageBox.warning(self, "Learning examples", str(error))
 
     def setup_local_ai(self):
-        """Configure Ollama as Jarvis's local-first AI provider."""
+        """Configure Ollama as DAN's local-first AI provider."""
         previous = load_conf().get("ollama_model", "qwen2.5-coder:3b")
         model, ok = QInputDialog.getText(
             self, "Set up local AI", "Ollama model name (clear the field to turn local AI off):",
@@ -3092,7 +3121,7 @@ class Dog(QWidget):
         model = model.strip()
         if not model:
             update_conf(ollama_enabled=False, provider_order=["openrouter", "gemini"])
-            self.on_reply("Local AI is disabled. Jarvis will use the configured cloud providers.", "happy")
+            self.on_reply("Local AI is disabled. DAN will use the configured cloud providers.", "happy")
             return
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,100}", model):
             QMessageBox.warning(self, "Set up local AI", "Enter a valid Ollama model name, such as qwen2.5-coder:3b.")
@@ -3101,7 +3130,7 @@ class Dog(QWidget):
                     provider_order=["ollama", "openrouter", "gemini"])
         QMessageBox.information(
             self, "Local AI configured",
-            f"Jarvis will try {model} on this computer first, then use configured cloud providers if local Ollama fails.\n\n"
+            f"DAN will try {model} on this computer first, then use configured cloud providers if local Ollama fails.\n\n"
             "Install Ollama from ollama.com/download, then run this in PowerShell:\n\n"
             f"ollama pull {model}\n\n"
             "The local model runs on your hardware. A smaller model is quicker; a larger model needs more RAM/VRAM.")
@@ -3209,7 +3238,7 @@ class Dog(QWidget):
             return
         self.open_project_builder()
         if self.project_builder is not None:
-            self.project_builder.status.setText("No generated code was found in this chat yet. Ask Jarvis to build a project first.")
+            self.project_builder.status.setText("No generated code was found in this chat yet. Ask DAN to build a project first.")
 
     def open_coding_assistant(self, request=""):
         if self.coding_assistant is None:
@@ -3291,7 +3320,7 @@ class Dog(QWidget):
         elif what == "close_chat":
             if self.chat is not None:
                 self.chat.hide()
-        elif what == "listen":                       # Jarvis asked a question: listen for the answer (no wake word)
+        elif what == "listen":                       # DAN asked a question: listen for the answer (no wake word)
             delay = max(0.0, self.talk_until - time.time()) + 1.2
             QTimer.singleShot(int(delay * 1000), self.start_voice)
 
@@ -3299,7 +3328,7 @@ class Dog(QWidget):
         QMessageBox.information(
             self, "Set up Gmail",
             "In Google Cloud Console, enable the Gmail API and create an OAuth client ID for a Desktop app. "
-            "Download its client JSON, then select that file here. Jarvis requests Gmail read-only access and "
+            "Download its client JSON, then select that file here. DAN requests Gmail read-only access and "
             "permission to send mail. Google may show an unverified-app warning for a personal test app.")
         path, _ = QFileDialog.getOpenFileName(
             self, "Select Google OAuth desktop client JSON", _HOME, "Google OAuth client (*.json)")
@@ -3378,7 +3407,7 @@ class Dog(QWidget):
         box = QMessageBox(self)
         box.setWindowTitle("Confirm screen action")
         box.setIcon(QMessageBox.Warning)
-        box.setText("Allow Jarvis to perform this action?")
+        box.setText("Allow DAN to perform this action?")
         box.setInformativeText(description + "\n\nReview the active app and action before confirming.")
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         box.button(QMessageBox.Yes).setText("Allow once")
@@ -3414,7 +3443,7 @@ class Dog(QWidget):
         self.on_reply("Screen action completed.", "happy", "Done.")
 
     def do_screenshot(self):
-        self.hide()                                  # so Jarvis isn't in the picture
+        self.hide()                                  # so DAN isn't in the picture
         QTimer.singleShot(250, self._grab)
 
     def _grab(self):
@@ -3426,7 +3455,7 @@ class Dog(QWidget):
         except Exception:
             pass
         self.show()
-        self.on_reply("Screenshot saved in Pictures, JarvisShots." if ok else "I couldn't take the screenshot.",
+        self.on_reply("Screenshot saved in the Pictures screenshots folder." if ok else "I couldn't take the screenshot.",
                       "happy" if ok else "sad", "Screenshot saved." if ok else "")
 
     def begin_capture(self, mode, auto=None):
@@ -3464,7 +3493,7 @@ class Dog(QWidget):
         start = os.path.join(_HOME, "Downloads")
         paths, _ = QFileDialog.getOpenFileNames(
             None, "Pick PDF or Word files", start, "Documents (*.pdf *.docx)")
-        self.show(); self.raise_()                   # make sure Jarvis comes back after the dialog
+        self.show(); self.raise_()                   # make sure DAN comes back after the dialog
         if paths:
             self.convert_files([os.path.normpath(p) for p in paths])
 
@@ -3548,7 +3577,7 @@ class Dog(QWidget):
         m.addAction("🎤 Listen now", self.start_voice)
         m.addAction("🎚 Calibrate microphone", self.calibrate_voice)
         m.addAction("📦 Install approved Python package", self.install_approved_package)
-        wk = m.addAction("👂 Wake word: Hey Jarvis"); wk.setCheckable(True); wk.setChecked(self.voice.wake_active)
+        wk = m.addAction("👂 Wake word detection"); wk.setCheckable(True); wk.setChecked(self.voice.wake_active)
         wk.triggered.connect(lambda c=False: self.voice.set_wake(bool(c)))
         ah = m.addAction("🙈 Hide when idle"); ah.setCheckable(True); ah.setChecked(self.auto_hide)
         ah.triggered.connect(lambda c=False: self.set_auto_hide(bool(c)))

@@ -100,7 +100,7 @@ def _parse_project_response(response, kind):
         raise ValueError(f"The AI returned invalid project data: {error}") from error
     if not isinstance(project, dict) or not isinstance(project.get("files"), list):
         raise ValueError("The AI response did not contain a project file list.")
-    raw_name = project.get("name", "Jarvis project")
+    raw_name = project.get("name", "DAN project")
     if not isinstance(raw_name, str):
         raise ValueError("The generated project name is invalid.")
     name = _project_slug(raw_name)
@@ -118,7 +118,7 @@ def _parse_project_response(response, kind):
         seen.add(folded)
         total_chars += len(content)
         if len(files) >= MAX_FILES or total_chars > MAX_PROJECT_CHARS:
-            raise ValueError("The generated project exceeds Jarvis's file or size limit.")
+            raise ValueError("The generated project exceeds DAN's file or size limit.")
         files.append((path, content))
     required = "index.html" if kind == "website" else "main.py"
     if kind not in ("website", "python"):
@@ -156,7 +156,7 @@ def _save_project(desktop_dir, name, files):
 def save_code_artifact(filename, content, desktop_dir, kind="source"):
     """Save one explicitly transferred chat code file in a fresh Desktop project folder."""
     if not isinstance(content, str) or not content.strip() or len(content) > MAX_FILE_CHARS:
-        raise ValueError("The code block is empty or larger than Jarvis's 100,000-character limit.")
+        raise ValueError("The code block is empty or larger than DAN's 100,000-character limit.")
     safe_filename = _safe_relative_path(filename)
     name = _project_slug(os.path.splitext(os.path.basename(safe_filename))[0])
     folder = _save_project(desktop_dir, name, [(safe_filename, content)])

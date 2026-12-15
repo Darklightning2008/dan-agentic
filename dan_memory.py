@@ -1,4 +1,4 @@
-"""User-controlled, local-only SQLite memory for Jarvis."""
+"""User-controlled, local-only SQLite memory for DAN."""
 
 import json
 import os
@@ -24,13 +24,13 @@ def _read_legacy_file():
         with open(MEMORY_FILE, encoding="utf-8") as memory_file:
             data = json.load(memory_file)
     except (OSError, json.JSONDecodeError) as error:
-        raise RuntimeError(f"Couldn't read Jarvis's existing local memory: {error}") from error
+        raise RuntimeError(f"Couldn't read DAN's existing local memory: {error}") from error
     if not isinstance(data, dict):
-        raise RuntimeError("Jarvis's existing local memory file has an invalid format.")
+        raise RuntimeError("DAN's existing local memory file has an invalid format.")
     location = data.get("location", "")
     facts = data.get("facts", [])
     if not isinstance(location, str) or not isinstance(facts, list):
-        raise RuntimeError("Jarvis's existing local memory file has an invalid format.")
+        raise RuntimeError("DAN's existing local memory file has an invalid format.")
     return {
         "location": location[:_MAX_LOCATION_LENGTH],
         "facts": [" ".join(item.split())[:_MAX_FACT_LENGTH] for item in facts
@@ -74,7 +74,7 @@ def _connect():
         connection.close()
         if isinstance(error, RuntimeError):
             raise
-        raise RuntimeError(f"Couldn't open Jarvis's local memory database: {error}") from error
+        raise RuntimeError(f"Couldn't open DAN's local memory database: {error}") from error
 
 
 def _load_memory(connection):
@@ -95,13 +95,13 @@ def load_memory():
             finally:
                 connection.close()
         except sqlite3.Error as error:
-            raise RuntimeError(f"Couldn't read Jarvis's local memory database: {error}") from error
+            raise RuntimeError(f"Couldn't read DAN's local memory database: {error}") from error
 
 
 def set_location(location):
     location = location.strip()[:_MAX_LOCATION_LENGTH]
     if not location:
-        raise ValueError("Tell Jarvis a city or place to remember.")
+        raise ValueError("Tell DAN a city or place to remember.")
     with _LOCK:
         connection = _connect()
         try:
@@ -112,7 +112,7 @@ def set_location(location):
             connection.commit()
         except sqlite3.Error as error:
             connection.rollback()
-            raise RuntimeError(f"Couldn't save Jarvis's location: {error}") from error
+            raise RuntimeError(f"Couldn't save DAN's location: {error}") from error
         finally:
             connection.close()
     return location
@@ -121,7 +121,7 @@ def set_location(location):
 def remember_fact(fact):
     fact = " ".join(fact.split())[:_MAX_FACT_LENGTH]
     if not fact:
-        raise ValueError("Tell Jarvis what to remember.")
+        raise ValueError("Tell DAN what to remember.")
     with _LOCK:
         connection = _connect()
         try:
@@ -131,7 +131,7 @@ def remember_fact(fact):
             connection.commit()
         except sqlite3.Error as error:
             connection.rollback()
-            raise RuntimeError(f"Couldn't save Jarvis's memory: {error}") from error
+            raise RuntimeError(f"Couldn't save DAN's memory: {error}") from error
         finally:
             connection.close()
     return fact
@@ -166,7 +166,7 @@ def forget_memory(query=None, location=False):
             return changed
         except sqlite3.Error as error:
             connection.rollback()
-            raise RuntimeError(f"Couldn't update Jarvis's saved memory: {error}") from error
+            raise RuntimeError(f"Couldn't update DAN's saved memory: {error}") from error
         finally:
             connection.close()
 

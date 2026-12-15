@@ -1,4 +1,4 @@
-"""Install approved optional packages into the Python environment running Jarvis."""
+"""Install approved optional packages into the Python environment running DAN."""
 
 import subprocess
 import sys

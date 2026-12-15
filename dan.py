@@ -9,9 +9,9 @@ pip install pyautogui
 
 Say "summarize my emails" (or "summarize my unread emails") to summarize up to ten unread inbox messages.
 Email contents are sent to the configured AI provider for that requested
-summary. Jarvis saves a formatted Markdown report on your Desktop. Say
+summary. DAN saves a formatted Markdown report on your Desktop. Say
 "compose email to name@example.com about ..." to draft a message;
-Jarvis shows the recipient, subject, and body and sends only after you confirm.
+DAN shows the recipient, subject, and body and sends only after you confirm.
 
 For screen tasks, say "look at my screen and ..." to share a screenshot with
 the configured AI provider. Say "click at 300, 200", "type ...", "press ...",
@@ -20,7 +20,7 @@ Say "how many files are on my desktop?" for a local file count or "find the most
 recent downloaded file and open it" to open the latest safe document.
 
 Memories explicitly saved with "remember ..." are stored in the local
-.jarvis_memory.sqlite3 database. On first use, Jarvis migrates saved facts from
+.jarvis_memory.sqlite3 database. On first use, DAN migrates saved facts from
 the earlier .jarvis_memory.json file and leaves that file in place.
 
 The tray and orb menus include an allowlisted Python package installer; each

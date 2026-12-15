@@ -1,4 +1,4 @@
-"""Native, review-first workflow graph engine for Jarvis."""
+"""Native, review-first workflow graph engine for DAN."""
 
 import fnmatch
 import json
@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
+from datetime import datetime, timedelta
 
 MAX_WORKFLOWS = 100
 MAX_NODES = 100
@@ -30,14 +31,18 @@ _RESERVED_NAMES = {
 }
 _REF = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_HISTORY_LOCKS_GUARD = threading.Lock()
+_HISTORY_LOCKS = {}
 
 WORKFLOW_PROMPT = (
-    "Draft a Jarvis workflow graph as JSON with fields name,nodes,edges. Nodes use exactly these types: "
+    "Draft a DAN workflow graph as JSON with fields name,nodes,edges. Nodes use exactly these types: "
     "manual_trigger, schedule_trigger, file_trigger, open_url, create_folder, wait, notify, set_data, if, "
     "http_request, ai_agent. A node is {id,type,label,config,position:[x,y]}. An edge is "
     "{from,to,port}; port is main, true, or false. Use exactly one trigger node. Configs: schedule_trigger "
-    "uses interval_minutes (1-10080); file_trigger uses path, pattern, event (created/modified); open_url uses url; "
-    "create_folder uses name; wait uses seconds (1-300); notify uses message; set_data uses fields object whose "
+    "uses either interval_minutes (1-10080), preserving interval behavior, or schedule_type='daily' and time "
+    "in 24-hour local HH:MM format. Daily schedules run once at that local time per calendar day. file_trigger "
+    "uses path, pattern, event (created/modified); open_url uses url; create_folder uses name; wait uses seconds "
+    "(1-900); notify uses message; set_data uses fields object whose "
     "string values may reference {{trigger.key}} or {{nodeid.key}}; if uses left, operator (eq,ne,contains,gt,gte,lt,lte,is_empty), right; "
     "http_request uses method, https URL, optional JSON body; ai_agent uses prompt and optional agent_id. "
     "Connect the graph with edges, "
@@ -107,6 +112,15 @@ def _validate_config(kind, config):
     if kind in ("manual_trigger",):
         return {}
     if kind == "schedule_trigger":
+        schedule_type = config.get("schedule_type", "interval")
+        if schedule_type == "daily":
+            local_time = config.get("time")
+            if not isinstance(local_time, str) or not re.fullmatch(
+                    r"(?:[01]\d|2[0-3]):[0-5]\d", local_time):
+                raise ValueError("Daily schedules need a local time in 24-hour HH:MM format.")
+            return {"schedule_type": "daily", "time": local_time}
+        if schedule_type != "interval":
+            raise ValueError("Choose an interval or daily local-time schedule.")
         try:
             interval = int(config.get("interval_minutes", 60))
         except (TypeError, ValueError) as error:
@@ -134,8 +148,8 @@ def _validate_config(kind, config):
             seconds = int(config.get("seconds", 5))
         except (TypeError, ValueError) as error:
             raise ValueError("Wait time must be a whole number of seconds.") from error
-        if seconds < 1 or seconds > 300:
-            raise ValueError("Wait steps must be between 1 and 300 seconds.")
+        if seconds < 1 or seconds > 900:
+            raise ValueError("Wait steps must be between 1 and 900 seconds.")
         return {"seconds": seconds}
     if kind == "notify":
         message = config.get("message")
@@ -183,7 +197,7 @@ def _validate_config(kind, config):
             raise ValueError("AI agent nodes need a prompt up to 4,000 characters.")
         agent_id = config.get("agent_id", "")
         if not isinstance(agent_id, str) or len(agent_id) > 64:
-            raise ValueError("Choose a valid Jarvis specialist agent.")
+            raise ValueError("Choose a valid DAN specialist agent.")
         return {"prompt": prompt.strip(), "agent_id": agent_id}
     raise ValueError("Unsupported workflow node.")
 
@@ -264,7 +278,10 @@ def validate_workflow(workflow):
             raise ValueError("Trigger nodes cannot have incoming connections.")
         if port not in ("main", "true", "false"):
             raise ValueError("Connections must use main, true, or false output.")
-        if source != trigger_nodes[0] and next(n for n in clean_nodes if n["id"] == source)["type"] != "if" and port != "main":
+        source_kind = next(n for n in clean_nodes if n["id"] == source)["type"]
+        if source_kind == "if" and port not in ("true", "false"):
+            raise ValueError("If nodes must connect through true or false.")
+        if source_kind != "if" and port != "main":
             raise ValueError("Only If nodes can use true/false connections.")
         key = (source, target, port)
         if key in seen_edges:
@@ -284,6 +301,16 @@ def validate_workflow(workflow):
                 pending.append(target)
     if visited != len(node_ids):
         raise ValueError("Workflow connections must not contain a cycle.")
+    reachable = {trigger_nodes[0]}
+    pending = [trigger_nodes[0]]
+    while pending:
+        current = pending.pop()
+        for target in graph[current]:
+            if target not in reachable:
+                reachable.add(target)
+                pending.append(target)
+    if len(reachable) != len(node_ids):
+        raise ValueError("Disconnected actions must be removed or connected to the trigger.")
     enabled = workflow.get("enabled", False)
     if not isinstance(enabled, bool):
         raise ValueError("Workflow enabled status must be true or false.")
@@ -327,7 +354,7 @@ def _atomic_json(path, value):
 
 def save_workflows(home, workflows):
     if not isinstance(workflows, list) or len(workflows) > MAX_WORKFLOWS:
-        raise ValueError("Jarvis can save up to 100 workflows.")
+        raise ValueError("DAN can save up to 100 workflows.")
     checked = [validate_workflow(workflow) for workflow in workflows]
     names = [workflow["name"].casefold() for workflow in checked]
     ids = [workflow["id"] for workflow in checked]
@@ -356,7 +383,7 @@ def credential_names(home):
 
 
 def save_credential(home, name, secret):
-    """Store a named bearer token in Jarvis's OS secret store, never in workflow JSON."""
+    """Store a named bearer token in DAN's OS secret store, never in workflow JSON."""
     from dan_core import store_api_secret
     key = _credential_key(name)
     if not isinstance(secret, str) or not secret.strip() or len(secret.strip()) > 10_000:
@@ -372,7 +399,10 @@ def save_credential(home, name, secret):
 def node_description(node):
     kind, cfg = node["type"], node["config"]
     if kind == "manual_trigger": return "Start manually"
-    if kind == "schedule_trigger": return f"Every {cfg['interval_minutes']} min"
+    if kind == "schedule_trigger":
+        if cfg.get("schedule_type") == "daily":
+            return f"Daily at {cfg['time']} local time"
+        return f"Every {cfg['interval_minutes']} min"
     if kind == "file_trigger": return f"Watch {cfg['path']} ({cfg['event']} {cfg['pattern']})"
     if kind == "open_url": return "Open " + cfg["url"]
     if kind == "create_folder": return "Create Desktop folder " + cfg["name"]
@@ -400,8 +430,8 @@ def generate_workflow(request, agent_id="automation"):
     from dan_ai import ai_complete, llm_cfg
 
     config = llm_cfg()
-    if not (config.get("openrouter_key") or config.get("gemini_key")):
-        raise RuntimeError("Set an OpenRouter or Gemini API key before generating workflows.")
+    if not (config.get("openrouter_key") or config.get("gemini_key") or config.get("ollama_enabled")):
+        raise RuntimeError("Set an OpenRouter or Gemini API key, or enable Ollama, before generating workflows.")
     system_prompt = WORKFLOW_PROMPT
     if agent_id:
         import dan_agents
@@ -416,9 +446,9 @@ def generate_workflow(request, agent_id="automation"):
     try:
         draft = json.loads(text)
     except json.JSONDecodeError as error:
-        raise ValueError("Jarvis returned invalid workflow data. Try a clearer request.") from error
+        raise ValueError("DAN returned invalid workflow data. Try a clearer request.") from error
     if not isinstance(draft, dict):
-        raise ValueError("Jarvis's workflow draft must be an object.")
+        raise ValueError("DAN's workflow draft must be an object.")
     draft.setdefault("id", uuid.uuid4().hex)
     draft["enabled"] = False
     return validate_workflow(draft)
@@ -482,7 +512,8 @@ def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None):
     if kind in TRIGGER_TYPES:
         return trigger_data, "main"
     if kind == "open_url":
-        webbrowser.open(resolved["url"])
+        if not webbrowser.open(resolved["url"]):
+            raise RuntimeError("The browser did not accept the workflow URL.")
         return {"url": resolved["url"]}, "main"
     if kind == "create_folder":
         path = os.path.join(desktop_dir, resolved["name"])
@@ -516,14 +547,14 @@ def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None):
             slug = re.sub(r"[^A-Za-z0-9_-]+", "_", credential).strip("_")[:50]
             secret = read_api_secret("workflow_credential_" + slug)
             if not secret:
-                raise RuntimeError(f"Credential '{credential}' isn't saved in Jarvis.")
+                raise RuntimeError(f"Credential '{credential}' isn't saved in DAN.")
             headers["Authorization"] = "Bearer " + secret
         request = urllib.request.Request(url, data=data, headers=headers, method=cfg["method"])
         try:
             with urllib.request.urlopen(request, timeout=20) as response:
                 payload = response.read(1_000_001)
                 if len(payload) > 1_000_000:
-                    raise RuntimeError("HTTP response exceeded Jarvis's 1 MB limit.")
+                    raise RuntimeError("HTTP response exceeded DAN's 1 MB limit.")
                 text = payload.decode("utf-8", "replace")
                 try:
                     text = json.loads(text)
@@ -555,14 +586,21 @@ def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None):
 
 def _record_execution(home, execution):
     path = _paths(home)["history"]
-    try:
-        with open(path, encoding="utf-8") as source:
-            history = json.load(source)
-    except (OSError, ValueError, json.JSONDecodeError):
-        history = []
-    history = [item for item in history if isinstance(item, dict)]
-    history.append(execution)
-    _atomic_json(path, history[-MAX_HISTORY:])
+    with _HISTORY_LOCKS_GUARD:
+        lock = _HISTORY_LOCKS.setdefault(path, threading.RLock())
+    with lock:
+        try:
+            with open(path, encoding="utf-8") as source:
+                history = json.load(source)
+        except (OSError, ValueError, json.JSONDecodeError):
+            history = []
+        history = [item for item in history if isinstance(item, dict)]
+        history.append(execution)
+        try:
+            _atomic_json(path, history[-MAX_HISTORY:])
+        except (OSError, ValueError, TypeError):
+            return False
+    return True
 
 
 def execution_history(home, workflow_id=None, limit=100):
@@ -641,7 +679,7 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None)
 
 
 class WorkflowRunner:
-    """Poll schedule and local file triggers while Jarvis is running."""
+    """Poll schedule and local file triggers while DAN is running."""
     def __init__(self, home, desktop_dir, on_result=None, notify=None):
         self.home, self.desktop_dir = home, desktop_dir
         self.on_result = on_result or (lambda execution: None)
@@ -650,6 +688,8 @@ class WorkflowRunner:
         self._thread = None
         self._lock = threading.Lock()
         self._running = set()
+        self._pending_lock = threading.Lock()
+        self._pending = {}
 
     def start(self):
         if self._thread and self._thread.is_alive():
@@ -660,15 +700,28 @@ class WorkflowRunner:
 
     def stop(self):
         self._stop.set()
+        with self._pending_lock:
+            self._pending.clear()
 
-    def run(self, workflow, trigger_data=None):
-        """Start a user-requested manual run in a background thread."""
+    def run(self, workflow, trigger_data=None, automatic=False):
+        """Start a manual or queued automatic run in a background thread."""
         checked = validate_workflow(workflow)
-        thread = threading.Thread(target=self._execute, args=(checked, trigger_data or {}), daemon=True)
+        if automatic:
+            with self._lock:
+                busy = checked["id"] in self._running
+            if busy:
+                with self._pending_lock:
+                    self._pending.setdefault(checked["id"], []).append(trigger_data or {})
+                return None
+        thread = threading.Thread(
+            target=self._execute,
+            args=(checked, trigger_data or {}, "automatic" if automatic else "manual"),
+            daemon=True,
+        )
         thread.start()
         return thread
 
-    def _execute(self, workflow, trigger_data):
+    def _execute(self, workflow, trigger_data, run_source="manual"):
         with self._lock:
             if workflow["id"] in self._running:
                 return
@@ -679,12 +732,42 @@ class WorkflowRunner:
         except Exception as error:
             latest = execution_history(self.home, workflow["id"], 1)
             execution = latest[0] if latest else {"workflow": workflow["name"], "status": "failed", "error": str(error)}
+            execution["run_source"] = run_source
             self.on_result(execution)
         else:
+            execution["run_source"] = run_source
             self.on_result(execution)
         finally:
             with self._lock:
                 self._running.discard(workflow["id"])
+            if run_source == "automatic":
+                self._drain_pending(workflow["id"])
+
+    def _drain_pending(self, workflow_id):
+        if self._stop.is_set():
+            with self._pending_lock:
+                self._pending.pop(workflow_id, None)
+            return
+        with self._pending_lock:
+            pending = self._pending.get(workflow_id)
+            if not pending:
+                self._pending.pop(workflow_id, None)
+                return
+            trigger_data = pending.pop(0)
+            if not pending:
+                self._pending.pop(workflow_id, None)
+        saved = next((item for item in load_workflows(self.home)
+                      if item["id"] == workflow_id and item["enabled"]), None)
+        if not saved:
+            with self._pending_lock:
+                self._pending.pop(workflow_id, None)
+            return
+        thread = threading.Thread(
+            target=self._execute,
+            args=(saved, trigger_data, "automatic"),
+            daemon=True,
+        )
+        thread.start()
 
     def _loop(self):
         while not self._stop.wait(5):
@@ -711,15 +794,39 @@ class WorkflowRunner:
             trigger = next(node for node in workflow["nodes"] if node["type"] in TRIGGER_TYPES)
             key = workflow["id"] + ":" + trigger["id"]
             if trigger["type"] == "schedule_trigger":
-                interval = trigger["config"]["interval_minutes"] * 60
-                next_run = state.get(key)
-                if not isinstance(next_run, (int, float)):
-                    state[key] = now + interval
-                    state_changed = True
-                elif now >= next_run:
-                    state[key] = now + interval
-                    state_changed = True
-                    changes.append((workflow, {"scheduled_at": now}))
+                schedule = trigger["config"]
+                if schedule.get("schedule_type") == "daily":
+                    local_now = datetime.fromtimestamp(now).astimezone()
+                    today = local_now.date().isoformat()
+                    hour, minute = map(int, schedule["time"].split(":"))
+                    scheduled_today = local_now.replace(
+                        hour=hour, minute=minute, second=0, microsecond=0,
+                    )
+                    daily_state = state.get(key)
+                    if not isinstance(daily_state, dict) or not isinstance(
+                            daily_state.get("last_run_date"), str):
+                        last_run_date = (
+                            today if local_now >= scheduled_today
+                            else (local_now.date() - timedelta(days=1)).isoformat()
+                        )
+                        daily_state = {"last_run_date": last_run_date}
+                        state[key] = daily_state
+                        state_changed = True
+                    if local_now >= scheduled_today and daily_state["last_run_date"] != today:
+                        daily_state["last_run_date"] = today
+                        state[key] = daily_state
+                        state_changed = True
+                        changes.append((workflow, {"scheduled_at": now}))
+                else:
+                    interval = schedule["interval_minutes"] * 60
+                    next_run = state.get(key)
+                    if not isinstance(next_run, (int, float)):
+                        state[key] = now + interval
+                        state_changed = True
+                    elif now >= next_run:
+                        state[key] = now + interval
+                        state_changed = True
+                        changes.append((workflow, {"scheduled_at": now}))
             elif trigger["type"] == "file_trigger":
                 snapshot = _file_snapshot(trigger["config"])
                 if key not in state:
@@ -737,11 +844,11 @@ class WorkflowRunner:
                     if snapshot != old:
                         state[key] = snapshot
                         state_changed = True
-                    changes.extend((workflow, data) for data in events[:5])
+                    changes.extend((workflow, data) for data in events)
         if state_changed:
             _atomic_json(path, state)
         for workflow, data in changes:
-            self.run(workflow, data)
+            self.run(workflow, data, automatic=True)
 
 
 def _file_snapshot(config):

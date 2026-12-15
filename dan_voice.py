@@ -45,7 +45,7 @@ SR = 16000
 DEFAULT_WHISPER_MODEL = "tiny.en"
 
 class CopilotKeyListener:
-    """Register the Windows Copilot/launch-app key while Jarvis is running."""
+    """Register the Windows Copilot/launch-app key while DAN is running."""
     VK_LAUNCH_APP2 = 0xB7
     MOD_NOREPEAT = 0x4000
     WM_HOTKEY = 0x0312
@@ -83,7 +83,7 @@ class CopilotKeyListener:
                         f"{error}; another app or Windows may own this key.")
             return
 
-        self.status("Copilot key ready. Press it to speak to Jarvis.")
+        self.status("Copilot key ready. Press it to speak to DAN.")
         try:
             while True:
                 result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
@@ -99,7 +99,7 @@ class CopilotKeyListener:
             user32.UnregisterHotKey(None, self.HOTKEY_ID)
 
 
-WAKE_RE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay)\s+)?(?:jarvis|jarvas|jarvice|jarviss|jarves|javis|jervis|travis|service)\b"
+WAKE_RE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay)\s+)?(?:dan|jarvis|jarvas|jarvice|jarviss|jarves|javis|jervis|travis|service)\b"
                      r"(?:'s)?[\s,.:;!?-]*", re.I)
 
 _BAND_CACHE = {}
@@ -191,7 +191,7 @@ class Voice(QObject):
         self._trigger = threading.Event()   # push-to-talk
         self._kick = threading.Event()
         self._cal = threading.Event()
-        self.suppress_until = 0.0           # ignore the wake word while Jarvis is speaking
+        self.suppress_until = 0.0           # ignore the wake word while DAN is speaking
         self._cool = 0.0
         self.oww = None
         self.wake_active = bool(cf.get("wake_word", True))
@@ -325,12 +325,12 @@ class Voice(QObject):
         segments, _ = model.transcribe(
             audio, language=lang, beam_size=1, temperature=0.0,
             compression_ratio_threshold=2.0, log_prob_threshold=-0.8, no_speech_threshold=0.5,
-            hotwords="Jarvis, Chrome",
+            hotwords="DAN, Jarvis, Chrome",
             vad_filter=True,
             vad_parameters=dict(threshold=0.5, min_silence_duration_ms=450, speech_pad_ms=250),
             condition_on_previous_text=False,
             without_timestamps=True,
-            initial_prompt=("Jarvis. Common commands: open Chrome, open downloads, create or delete a "
+            initial_prompt=("DAN. Common commands: open Chrome, open downloads, create or delete a "
                             "file or folder, search the web."))
         results = list(segments)
         text = " ".join(segment.text.strip() for segment in results).strip()
@@ -392,7 +392,7 @@ class Voice(QObject):
             import openwakeword.utils as owu
             from openwakeword.model import Model
         except Exception:
-            return self.status.emit("For 'Hey Jarvis': pip install openwakeword  (Python 3.12 is safest)")
+            return self.status.emit("Install openwakeword to enable wake-word detection (Python 3.12 is safest).")
 
         def make():
             for nm in ("hey_jarvis", "hey jarvis"):
@@ -413,9 +413,9 @@ class Voice(QObject):
             except Exception:
                 traceback.print_exc()
         if m is None:
-            return self.status.emit("Couldn't load the 'Hey Jarvis' model (see the terminal). Use the mic button.")
+            return self.status.emit("Couldn't load the wake-word model (see the terminal). Use the mic button.")
         self.oww = m
-        self.status.emit("Wake word ready - say 'Hey Jarvis'.")
+        self.status.emit("Wake-word detection is ready.")
         self._kick.set()
 
     # -- main loop --------------------------------------------------------------
@@ -477,7 +477,7 @@ class Voice(QObject):
         self.status.emit("Calibrating: stay quiet for 2 seconds...")
         quiet = [band_db(stream.read(self.BLOCK)[0].reshape(-1)) for _ in range(25)]
         floor = float(np.percentile(quiet, 60))
-        self.status.emit("Now speak normally for 4 seconds: say, 'Hey Jarvis, what is the time'.")
+        self.status.emit("Now speak normally for 4 seconds: say, 'DAN, what is the time'.")
         speech = [band_db(stream.read(self.BLOCK)[0].reshape(-1)) for _ in range(50)]
         snr = float(np.percentile(speech, 90)) - floor
         self.floor_db = floor
@@ -699,7 +699,7 @@ def speak(text):
                 except Exception:
                     if not _edge_warned:
                         _edge_warned = True
-                        print("[Jarvis] edge-tts failed, using the robotic fallback voice:")
+                        print("[DAN] edge-tts failed, using the robotic fallback voice:")
                         traceback.print_exc()
             if pyttsx3:
                 try:
