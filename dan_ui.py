@@ -86,7 +86,7 @@ from dan_voice import (
     ping,
     speak,
 )
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QPlainTextEdit, QSizePolicy, QTextBrowser,
+from PySide6.QtWidgets import (QComboBox, QDialog, QGridLayout, QPlainTextEdit, QSizePolicy, QTextBrowser,
                                QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsRectItem,
                                QGraphicsTextItem, QGraphicsPathItem, QListWidgetItem,
                                QProgressBar, QCheckBox)
@@ -1308,6 +1308,7 @@ class GraphWorkflowBuilderWindow(Panel):
     """Visual node editor for native workflows with triggers, branching, and run history."""
     def __init__(self, dog):
         super().__init__("WORKFLOW AUTOMATIONS", (980, 850), "workflow_graph")
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, False)
         self.dog = dog
         self.workflows = dan_workflows.load_workflows(_HOME)
         self.workflow = dan_workflows.new_workflow()
@@ -1402,6 +1403,48 @@ class GraphWorkflowBuilderWindow(Panel):
         self._render()
         self._refresh_history()
 
+    def _input_dialog(self, title, label):
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.setLabelText(label)
+        dialog.setWindowModality(Qt.WindowModal)
+        return dialog
+
+    def _get_text(self, title, label, text="", echo_mode=QLineEdit.Normal):
+        dialog = self._input_dialog(title, label)
+        dialog.setInputMode(QInputDialog.TextInput)
+        dialog.setTextEchoMode(echo_mode)
+        dialog.setTextValue(text)
+        accepted = dialog.exec() == QDialog.Accepted
+        return dialog.textValue(), accepted
+
+    def _get_multiline_text(self, title, label, text=""):
+        dialog = self._input_dialog(title, label)
+        dialog.setInputMode(QInputDialog.TextInput)
+        dialog.setOption(QInputDialog.UsePlainTextEditForTextInput, True)
+        dialog.setTextValue(text)
+        accepted = dialog.exec() == QDialog.Accepted
+        return dialog.textValue(), accepted
+
+    def _get_item(self, title, label, items, current=0, editable=False):
+        dialog = self._input_dialog(title, label)
+        dialog.setInputMode(QInputDialog.TextInput)
+        dialog.setComboBoxItems(items)
+        dialog.setComboBoxEditable(editable)
+        if items:
+            dialog.setTextValue(items[min(max(current, 0), len(items) - 1)])
+        accepted = dialog.exec() == QDialog.Accepted
+        return dialog.textValue(), accepted
+
+    def _get_int(self, title, label, value, minimum, maximum, step=1):
+        dialog = self._input_dialog(title, label)
+        dialog.setInputMode(QInputDialog.IntInput)
+        dialog.setIntRange(minimum, maximum)
+        dialog.setIntStep(step)
+        dialog.setIntValue(value)
+        accepted = dialog.exec() == QDialog.Accepted
+        return dialog.intValue(), accepted
+
     def _draft_workflow(self):
         if self.busy:
             self.status.setText("Wait for the current workflow operation to finish.")
@@ -1491,47 +1534,47 @@ class GraphWorkflowBuilderWindow(Panel):
         if kind == "schedule_trigger":
             modes = ["Every N minutes", "Daily at a local time"]
             mode_index = 1 if cfg.get("schedule_type") == "daily" else 0
-            mode, ok = QInputDialog.getItem(
-                self, "Schedule trigger", "Schedule type:", modes, mode_index, False)
+            mode, ok = self._get_item(
+                "Schedule trigger", "Schedule type:", modes, mode_index, False)
             if not ok:
                 return None
             if mode == modes[1]:
-                value, ok = QInputDialog.getText(
-                    self, "Daily schedule", "Local time (24-hour HH:MM):",
-                    text=cfg.get("time", "09:00"))
+                value, ok = self._get_text(
+                    "Daily schedule", "Local time (24-hour HH:MM):",
+                    cfg.get("time", "09:00"))
                 return {"schedule_type": "daily", "time": value.strip()} if ok else None
-            value, ok = QInputDialog.getInt(
-                self, "Schedule trigger", "Run every N minutes:",
+            value, ok = self._get_int(
+                "Schedule trigger", "Run every N minutes:",
                 cfg.get("interval_minutes", 60), 1, 10080)
             return {"interval_minutes": value} if ok else None
         if kind == "file_trigger":
             path = QFileDialog.getExistingDirectory(self, "Choose a folder to watch", cfg.get("path", _HOME))
             if not path:
                 return None
-            event, ok = QInputDialog.getItem(self, "File trigger", "Trigger when files are:",
-                                             ["created", "modified"],
-                                             max(0, ["created", "modified"].index(cfg.get("event", "created"))), False)
+            event, ok = self._get_item("File trigger", "Trigger when files are:",
+                                       ["created", "modified"],
+                                       max(0, ["created", "modified"].index(cfg.get("event", "created"))), False)
             if not ok:
                 return None
-            pattern, ok = QInputDialog.getText(self, "File trigger", "File name pattern (example: *.pdf):",
-                                               text=cfg.get("pattern", "*"))
+            pattern, ok = self._get_text("File trigger", "File name pattern (example: *.pdf):",
+                                         cfg.get("pattern", "*"))
             return {"path": path, "event": event, "pattern": pattern or "*"} if ok else None
         if kind == "open_url":
-            value, ok = QInputDialog.getText(self, "Open website", "Website URL:", text=cfg.get("url", "https://"))
+            value, ok = self._get_text("Open website", "Website URL:", cfg.get("url", "https://"))
             return {"url": value.strip()} if ok else None
         if kind == "create_folder":
-            value, ok = QInputDialog.getText(self, "Create folder", "Folder name on Desktop:", text=cfg.get("name", ""))
+            value, ok = self._get_text("Create folder", "Folder name on Desktop:", cfg.get("name", ""))
             return {"name": value.strip()} if ok else None
         if kind == "wait":
-            value, ok = QInputDialog.getInt(self, "Wait", "Seconds (1–900):", cfg.get("seconds", 5), 1, 900)
+            value, ok = self._get_int("Wait", "Seconds (1–900):", cfg.get("seconds", 5), 1, 900)
             return {"seconds": value} if ok else None
         if kind == "notify":
-            value, ok = QInputDialog.getText(self, "Notification", "Message ({{nodeid.key}} references allowed):",
-                                             text=cfg.get("message", ""))
+            value, ok = self._get_text("Notification", "Message ({{nodeid.key}} references allowed):",
+                                       cfg.get("message", ""))
             return {"message": value} if ok else None
         if kind == "set_data":
             initial = "\n".join(f"{key}={value}" for key, value in cfg.get("fields", {}).items())
-            value, ok = QInputDialog.getMultiLineText(self, "Set data", "One key=value per line:", initial)
+            value, ok = self._get_multiline_text("Set data", "One key=value per line:", initial)
             if not ok:
                 return None
             fields = {}
@@ -1541,27 +1584,28 @@ class GraphWorkflowBuilderWindow(Panel):
                     fields[key.strip()] = field_value.strip()
             return {"fields": fields}
         if kind == "if":
-            left, ok = QInputDialog.getText(self, "If / else", "Left value or reference:", text=cfg.get("left", "{{trigger.value}}"))
+            left, ok = self._get_text("If / else", "Left value or reference:", cfg.get("left", "{{trigger.value}}"))
             if not ok:
                 return None
             operators = ["eq", "ne", "contains", "gt", "gte", "lt", "lte", "is_empty"]
-            operator, ok = QInputDialog.getItem(self, "If / else", "Comparison:", operators,
-                                                max(0, operators.index(cfg.get("operator", "eq"))), False)
+            operator, ok = self._get_item("If / else", "Comparison:", operators,
+                                          max(0, operators.index(cfg.get("operator", "eq"))), False)
             if not ok:
                 return None
-            right, ok = QInputDialog.getText(self, "If / else", "Right value:", text=str(cfg.get("right", "")))
+            right, ok = self._get_text("If / else", "Right value:", str(cfg.get("right", "")))
             return {"left": left, "operator": operator, "right": right} if ok else None
         if kind == "http_request":
             methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-            method, ok = QInputDialog.getItem(self, "HTTP request", "Method:", methods,
-                                              max(0, methods.index(cfg.get("method", "GET"))), False)
+            method, ok = self._get_item("HTTP request", "Method:", methods,
+                                        max(0, methods.index(cfg.get("method", "GET"))), False)
             if not ok:
                 return None
-            url, ok = QInputDialog.getText(self, "HTTP request", "HTTPS URL:", text=cfg.get("url", "https://"))
+            url, ok = self._get_text("HTTP request", "HTTPS URL:", cfg.get("url", "https://"))
             if not ok:
                 return None
-            body, ok = QInputDialog.getMultiLineText(self, "HTTP request", "JSON request body (optional):",
-                                                     json.dumps(cfg.get("body", ""), ensure_ascii=False, indent=2))
+            body, ok = self._get_multiline_text(
+                "HTTP request", "JSON request body (optional):",
+                json.dumps(cfg.get("body", ""), ensure_ascii=False, indent=2))
             if not ok:
                 return None
             if body.strip():
@@ -1572,8 +1616,9 @@ class GraphWorkflowBuilderWindow(Panel):
                     return None
             credential_names = ["(No credential)"] + dan_workflows.credential_names(_HOME)
             current = cfg.get("credential") or "(No credential)"
-            credential, ok = QInputDialog.getItem(self, "HTTP request", "Bearer token:", credential_names,
-                                                  max(0, credential_names.index(current) if current in credential_names else 0), False)
+            credential, ok = self._get_item(
+                "HTTP request", "Bearer token:", credential_names,
+                max(0, credential_names.index(current) if current in credential_names else 0), False)
             if not ok:
                 return None
             return {"method": method, "url": url, "body": body,
@@ -1584,12 +1629,11 @@ class GraphWorkflowBuilderWindow(Panel):
             current_id = cfg.get("agent_id", "")
             current = next((index + 1 for index, agent in enumerate(available)
                             if agent["id"] == current_id), 0)
-            selected, ok = QInputDialog.getItem(self, "AI agent node", "Specialist profile:",
-                                                 labels, current, False)
+            selected, ok = self._get_item("AI agent node", "Specialist profile:", labels, current, False)
             if not ok:
                 return None
-            value, ok = QInputDialog.getMultiLineText(
-                self, "AI agent node", "Task prompt (workflow data references are allowed):",
+            value, ok = self._get_multiline_text(
+                "AI agent node", "Task prompt (workflow data references are allowed):",
                 cfg.get("prompt", ""))
             if not ok:
                 return None
@@ -1666,14 +1710,16 @@ class GraphWorkflowBuilderWindow(Panel):
             self.status.setText("Add another node before connecting nodes.")
             return
         labels = [f"{node['label']} ({node['id']})" for node in targets]
-        target_label, ok = QInputDialog.getItem(self, "Connect nodes", "Connect selected node to:", labels, 0, False)
+        target_label, ok = self._get_item(
+            "Connect nodes", "Connect selected node to:", labels, 0, False)
         if not ok:
             return
         target = targets[labels.index(target_label)]
         source = next(node for node in self.workflow["nodes"] if node["id"] == source_id)
         port = "main"
         if source["type"] == "if":
-            port, ok = QInputDialog.getItem(self, "If branch", "Connect from which output:", ["true", "false"], 0, False)
+            port, ok = self._get_item(
+                "If branch", "Connect from which output:", ["true", "false"], 0, False)
             if not ok:
                 return
         self.workflow["edges"].append({"from": source_id, "to": target["id"], "port": port})
@@ -1757,6 +1803,8 @@ class GraphWorkflowBuilderWindow(Panel):
         box.button(QMessageBox.Yes).setText("Enable automation")
         box.button(QMessageBox.No).setText("Cancel")
         box.setDefaultButton(QMessageBox.No)
+        box.setEscapeButton(QMessageBox.No)
+        box.setWindowModality(Qt.WindowModal)
         if box.exec() != QMessageBox.Yes:
             return
         self.workflow["enabled"] = True
@@ -1766,10 +1814,11 @@ class GraphWorkflowBuilderWindow(Panel):
             self.workflow["enabled"] = False
 
     def _save_credential(self):
-        name, ok = QInputDialog.getText(self, "Save API credential", "Name this bearer token:")
+        name, ok = self._get_text("Save API credential", "Name this bearer token:")
         if not ok or not name.strip():
             return
-        secret, ok = QInputDialog.getText(self, "Save API credential", "Bearer token value:", QLineEdit.Password)
+        secret, ok = self._get_text(
+            "Save API credential", "Bearer token value:", echo_mode=QLineEdit.Password)
         if not ok or not secret:
             return
         try:
@@ -1801,6 +1850,8 @@ class GraphWorkflowBuilderWindow(Panel):
         box.button(QMessageBox.Yes).setText("Run workflow")
         box.button(QMessageBox.No).setText("Cancel")
         box.setDefaultButton(QMessageBox.No)
+        box.setEscapeButton(QMessageBox.No)
+        box.setWindowModality(Qt.WindowModal)
         if box.exec() != QMessageBox.Yes:
             return
         self.busy = True
@@ -1825,7 +1876,12 @@ class GraphWorkflowBuilderWindow(Panel):
                      for node in record.get("nodes", []))
         if record.get("error"):
             lines.append("\nError: " + record["error"])
-        QMessageBox.information(self, "Workflow execution", "\n".join(lines))
+        box = QMessageBox(self)
+        box.setWindowTitle("Workflow execution")
+        box.setText("\n".join(lines))
+        box.setStandardButtons(QMessageBox.Ok)
+        box.setWindowModality(Qt.WindowModal)
+        box.exec()
 
     def _retry(self):
         if self.busy:
@@ -1849,6 +1905,8 @@ class GraphWorkflowBuilderWindow(Panel):
         box.button(QMessageBox.Yes).setText("Retry workflow")
         box.button(QMessageBox.No).setText("Cancel")
         box.setDefaultButton(QMessageBox.No)
+        box.setEscapeButton(QMessageBox.No)
+        box.setWindowModality(Qt.WindowModal)
         if box.exec() == QMessageBox.Yes:
             self.busy = True
             self.run_button.setEnabled(False)

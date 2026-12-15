@@ -194,23 +194,78 @@ class TriggerRunnerTests(unittest.TestCase):
 
         trigger = dan_workflows.node_default("schedule_trigger", "schedule")
         daily = {"schedule_type": "daily", "time": "23:15"}
-        with patch("dan_ui.QInputDialog.getItem", return_value=("Daily at a local time", True)), patch(
-            "dan_ui.QInputDialog.getText", return_value=("23:15", True)
-        ):
-            result = GraphWorkflowBuilderWindow._configure(
-                object(), {**trigger, "config": daily}
-            )
+        editor = type("Editor", (), {})()
+        editor._get_item = lambda *args: ("Daily at a local time", True)
+        editor._get_text = lambda *args: ("23:15", True)
+        result = GraphWorkflowBuilderWindow._configure(editor, {**trigger, "config": daily})
         self.assertEqual(result, daily)
 
-        with patch("dan_ui.QInputDialog.getItem", return_value=("Every N minutes", True)), patch(
-            "dan_ui.QInputDialog.getInt", return_value=(60, True)
-        ):
-            result = GraphWorkflowBuilderWindow._configure(
-                object(), {**trigger, "config": {"interval_minutes": 60}}
-            )
+        editor._get_item = lambda *args: ("Every N minutes", True)
+        editor._get_int = lambda *args: (60, True)
+        result = GraphWorkflowBuilderWindow._configure(
+            editor, {**trigger, "config": {"interval_minutes": 60}}
+        )
         self.assertEqual(result, {"interval_minutes": 60})
 
+    def test_workflow_editor_prompt_is_owned_window_modal_and_focused(self):
+        from PySide6.QtCore import Qt, QTimer
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QDialogButtonBox, QPlainTextEdit
+        from dan_ui import GraphWorkflowBuilderWindow
+
+        app = QApplication.instance() or QApplication([])
+        observed = {}
+        with tempfile.TemporaryDirectory() as home:
+            dog = type("Dog", (), {"on_reply": lambda *args: None})()
+            with patch("dan_ui._HOME", home), patch("dan_ui.load_conf", return_value={}), \
+                    patch("dan_ui.update_conf"):
+                editor = GraphWorkflowBuilderWindow(dog)
+                self.assertFalse(editor.windowFlags() & Qt.WindowStaysOnTopHint)
+
+                def accept_prompt():
+                    dialog = QApplication.activeModalWidget()
+                    observed["title"] = dialog.windowTitle()
+                    observed["parent"] = dialog.parentWidget() is editor
+                    observed["modality"] = dialog.windowModality()
+                    focus = dialog.focusWidget()
+                    observed["focus"] = isinstance(focus, QPlainTextEdit)
+                    if focus:
+                        QTest.keyClicks(focus, "typed prompt")
+                    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
+
+                with patch.object(editor, "_get_item",
+                                  return_value=("General workflow agent", True)), patch(
+                    "dan_ui.dan_agents.load_agents", return_value=[]
+                ):
+                    QTimer.singleShot(0, accept_prompt)
+                    result = editor._configure(
+                        dan_workflows.node_default("ai_agent", "ai"))
+                self.assertEqual(result["prompt"], "typed prompt")
+
+                QTimer.singleShot(
+                    0, lambda: QTest.keyClick(QApplication.activeModalWidget(), Qt.Key_Escape))
+                _, accepted = editor._get_multiline_text(
+                    "AI agent node", "Task prompt:", "")
+                self.assertFalse(accepted)
+
+                def cancel_prompt():
+                    dialog = QApplication.activeModalWidget()
+                    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Cancel).click()
+
+                QTimer.singleShot(0, cancel_prompt)
+                _, accepted = editor._get_multiline_text(
+                    "AI agent node", "Task prompt:", "")
+                self.assertFalse(accepted)
+                editor.close()
+
+        self.assertEqual(observed["title"], "AI agent node")
+        self.assertTrue(observed["parent"])
+        self.assertEqual(observed["modality"], Qt.WindowModal)
+        self.assertTrue(observed["focus"])
+        app.processEvents()
+
     def test_workflow_enablement_still_requires_explicit_confirmation(self):
+        from PySide6.QtCore import Qt
         from dan_ui import GraphWorkflowBuilderWindow, QMessageBox
 
         trigger = dan_workflows.node_default("schedule_trigger", "schedule")
@@ -252,6 +307,10 @@ class TriggerRunnerTests(unittest.TestCase):
                 return FakeButton()
             def setDefaultButton(self, which):
                 pass
+            def setEscapeButton(self, which):
+                dialog_state["escape_button"] = which
+            def setWindowModality(self, modality):
+                dialog_state["modality"] = modality
             def exec(self):
                 dialog_state["enabled_when_prompted"] = dummy.workflow["enabled"]
                 return self.Yes
@@ -260,7 +319,77 @@ class TriggerRunnerTests(unittest.TestCase):
             GraphWorkflowBuilderWindow._toggle_enabled(dummy)
         self.assertTrue(dialog_state["shown"])
         self.assertFalse(dialog_state["enabled_when_prompted"])
+        self.assertEqual(dialog_state["escape_button"], QMessageBox.No)
+        self.assertEqual(dialog_state["modality"], Qt.WindowModal)
         self.assertTrue(dummy.workflow["enabled"])
+
+    def test_review_and_run_cancel_does_not_start_workflow(self):
+        from PySide6.QtCore import Qt
+        from dan_ui import GraphWorkflowBuilderWindow, QMessageBox
+
+        workflow = {
+            "id": "confirmation-test",
+            "name": "Confirmation test",
+            "enabled": False,
+            "nodes": [dan_workflows.node_default("manual_trigger", "trigger")],
+            "edges": [],
+        }
+        run_calls = []
+        dialog_state = {}
+        dummy = type("Editor", (), {})()
+        dummy.busy = False
+        dummy.workflow = workflow
+        dummy.name = type("Name", (), {"text": lambda self: workflow["name"]})()
+        dummy.status = type("Status", (), {"setText": lambda self, text: None})()
+        dummy._capture_positions = lambda: None
+        dummy.dog = type("Dog", (), {
+            "workflow_runner": type("Runner", (), {
+                "run": lambda self, *args: run_calls.append(args)
+            })()
+        })()
+
+        class FakeButton:
+            def setText(self, text):
+                pass
+
+        class FakeMessageBox:
+            Question = QMessageBox.Question
+            Yes = QMessageBox.Yes
+            No = QMessageBox.No
+            def __init__(self, parent):
+                dialog_state["parent"] = parent is dummy
+            def setWindowTitle(self, text):
+                pass
+            def setIcon(self, icon):
+                pass
+            def setText(self, text):
+                pass
+            def setInformativeText(self, text):
+                pass
+            def setDetailedText(self, text):
+                pass
+            def setStandardButtons(self, buttons):
+                pass
+            def button(self, which):
+                return FakeButton()
+            def setDefaultButton(self, which):
+                dialog_state["default"] = which
+            def setEscapeButton(self, which):
+                dialog_state["escape"] = which
+            def setWindowModality(self, modality):
+                dialog_state["modality"] = modality
+            def exec(self):
+                return self.No
+
+        with patch("dan_ui.QMessageBox", FakeMessageBox):
+            GraphWorkflowBuilderWindow._run(dummy)
+
+        self.assertTrue(dialog_state["parent"])
+        self.assertEqual(dialog_state["default"], QMessageBox.No)
+        self.assertEqual(dialog_state["escape"], QMessageBox.No)
+        self.assertEqual(dialog_state["modality"], Qt.WindowModal)
+        self.assertEqual(run_calls, [])
+        self.assertFalse(dummy.busy)
 
     def test_disabled_workflow_has_no_automatic_run(self):
         with tempfile.TemporaryDirectory() as home:
