@@ -1,5 +1,5 @@
 
-"""Desktop Jarvis launcher.
+"""Desktop DAN launcher.
 
 Gmail is optional. Set up Gmail from the orb menu with a Google Cloud OAuth
 Desktop client JSON file, then review Google's consent screen. The Gmail API
@@ -25,27 +25,6 @@ the earlier .jarvis_memory.json file and leaves that file in place.
 
 The tray and orb menus include an allowlisted Python package installer; each
 install shows the exact package and requires confirmation.
-
-For Telegram two-way calls, choose "Set up Telegram calls" and install the
-listed optional packages through the approved-package installer. Create API
-credentials at https://my.telegram.org/apps and use a separate Telegram
-account for JARVIS. JARVIS stores the API hash in Windows Credential Manager
-and a reusable account session in your Windows user profile only after you
-confirm. Sign-in codes and two-step passwords are entered in local prompts;
-never share them in chat. Incoming calls require approval by default; enable
-the warned "Auto-answer incoming Telegram calls" option to answer all callers
-automatically. Outgoing calls require confirmation. Telegram calls have no
-per-minute charge but use internet data. Call audio is transcribed locally and
-summarized after hang-up; Jarvis's existing AI provider may receive transcripts
-for command handling, and neural voice replies use Edge TTS.
-This is an experimental user-account integration, not the official Telegram
-Bot API.
-
-For Android screen control, install Android Platform Tools and scrcpy, connect
-the phone over USB, enable USB debugging, and approve the PC on the phone.
-Choose "Control Android phone" from the tray or orb menu to start the mirror.
-Use the mirror manually for phone apps, calls, messages, media, and
-notifications. Do not share the Telegram session file.
 """
 import ctypes, os, sys
 
@@ -73,7 +52,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-
-
-
-

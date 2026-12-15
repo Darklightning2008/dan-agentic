@@ -325,13 +325,13 @@ class Voice(QObject):
         segments, _ = model.transcribe(
             audio, language=lang, beam_size=1, temperature=0.0,
             compression_ratio_threshold=2.0, log_prob_threshold=-0.8, no_speech_threshold=0.5,
-            hotwords="Jarvis, YouTube, Spotify, Chrome",
+            hotwords="Jarvis, Chrome",
             vad_filter=True,
             vad_parameters=dict(threshold=0.5, min_silence_duration_ms=450, speech_pad_ms=250),
             condition_on_previous_text=False,
             without_timestamps=True,
-            initial_prompt=("Jarvis. Common commands: open YouTube, open Chrome, open downloads, create or delete a "
-                            "file or folder, set a timer, skip or loop a song on Spotify, search the web."))
+            initial_prompt=("Jarvis. Common commands: open Chrome, open downloads, create or delete a "
+                            "file or folder, search the web."))
         results = list(segments)
         text = " ".join(segment.text.strip() for segment in results).strip()
         if not text:
@@ -590,7 +590,6 @@ class Voice(QObject):
 
     def _deliver(self, text, by_wake):
         text = re.sub(r"\s+", " ", text).strip()
-        text = re.sub(r"\byou[\s-]+tube\b", "YouTube", text, flags=re.I)
         text = re.sub(
             r"^(?:i am|i'm)\s+(?:go(?:ing|in)|gonna)\s+to\s+(open|launch|go to)\b",
             r"\1", text, flags=re.I)
@@ -668,19 +667,6 @@ def ping():
         return
     try:
         _tones([(880, 0.07, 0.02), (1320, 0.10, 0.0)], 0.18)
-    except Exception:
-        pass
-
-def alarm():
-    """Timer-finished chime (runs in a thread)."""
-    try:
-        if sd:
-            _tones([(988, 0.18, 0.08), (1318, 0.28, 0.25)] * 3, 0.3)
-            sd.wait()
-        elif SYSTEM == "Windows":
-            import winsound
-            for _ in range(3):
-                winsound.Beep(988, 200); winsound.Beep(1318, 300)
     except Exception:
         pass
 

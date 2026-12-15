@@ -1,4 +1,4 @@
-# Jarvis features and commands
+# DAN features and commands
 
 This guide reflects the features wired into the current Jarvis code. Spoken phrases are examples of the supported command patterns; say them to Jarvis or use **Type a command** from the orb/tray menu. Some features open a panel or ask for confirmation before acting.
 
@@ -12,8 +12,7 @@ Right-click the Jarvis orb or tray icon to open the menu. Main menu actions incl
 - **Edit a code file** — open the coding assistant.
 - **Create a workflow** — open the native workflow editor.
 - **Agent Studio** — create, edit, enable, disable, and try specialist agents.
-- **Experimental 3D hologram & hand control** — import a local OBJ model and optionally steer its wireframe with a webcam.
-- **To-do list**, **Screenshot**, **Convert PDF/Word → .md**, and the setup actions described below.
+- **Screenshot**, **Convert PDF/Word → .md**, and the setup actions described below.
 - **Type a command** — enter any of the voice/text commands below without speaking.
 
 ## Conversation, study, and research
@@ -24,9 +23,7 @@ Right-click the Jarvis orb or tray icon to open the menu. Main menu actions incl
 | Study tutor | “Solve this circuit problem” / “Derive the equation” / “Explain this question” | For a question visible on screen, use “snip” or “look at my screen and explain this.” |
 | Web research | “Research recent battery recycling methods” / “Search the web for …” / “Look into …” | Needs an AI key for an AI answer. Tavily can provide web results when configured; otherwise the model’s web search or a Google fallback is used. |
 | Google search | “Search for … on Google” / “Open Google and search for …” | Opens the browser. |
-| YouTube | “Search YouTube for …” / “Play … on YouTube” / “Open YouTube” | Search opens results; play attempts to open a matching video. |
 | Current time/date | “What time is it?” / “What’s today’s date?” | Local machine time/date. |
-| Joke / avatar | “Tell me a joke” / “Dance” / “Overload” / “Good night” | “Good night” or “standby” puts Jarvis into its sleep state. |
 
 ## Project building and code editing
 
@@ -105,11 +102,6 @@ Workflows run locally in Jarvis and do not require an n8n account or n8n API. Th
 
 ## Screen and computer controls
 
-### Experimental hologram and hand control
-
-- Open **Experimental 3D hologram & hand control** from the tray/orb menu, or say **“Open hologram”** / **“Jarvis, import a 3D model.”** Import a local `.obj` file.
-- To use gestures, install the approved optional packages **opencv-python** and **mediapipe**, then press **Start webcam session** and confirm the camera prompt. The webcam remains off until confirmed; frames are processed locally, are not saved, and are not sent to an AI provider. Close the hologram window or press **Stop webcam session** to stop capture.
-- Move one hand to steer rotation and depth; pinch to zoom. Hold both hands open to pause control (neutral). This is experimental and currently supports local OBJ wireframe preview only, not GLB/GLTF or a physical holographic display.
 
 - **Ask about the screen:** “Look at my screen and describe the error” / “Read the screen” / “Count the windows on my screen.” The screenshot is sent to the configured AI provider for that request.
 - **Take a screenshot:** “Take a screenshot” / “Capture screen”, or choose **Screenshot** from the menu.
@@ -117,21 +109,6 @@ Workflows run locally in Jarvis and do not require an n8n account or n8n API. Th
 - **Window/app controls:** “Close Chrome”, “Close chat”, or “Force close Notepad”.
 - **Desktop/system shortcuts:** “Show desktop” / “Minimize all”, “Volume up”, “Volume down”, “Mute”, “Lock screen”, or “Close this window”.
 - **Power actions:** “Shut down”, “Restart”, or “Put my computer to sleep”. Jarvis asks for confirmation; answer “yes” or “no”.
-
-## Timers and to-do list
-
-| Feature | Example commands |
-|---|---|
-| Start timer | “Set a timer for 10 minutes” / “Remind me in 30 seconds to check the oven” / “Start a Pomodoro” |
-| Check timers | “Show timers” / “How much time is left?” |
-| Cancel timers | “Cancel all timers” / “Stop the timer” |
-| Add task | “Add buy notebooks to my tasks” / “Remind me to submit the lab report” |
-| Show tasks | “Show my to-do list” / “What do I need to do?” |
-| Complete task | “Mark submit the lab report done” / “I finished buy notebooks” |
-| Remove task | “Remove buy notebooks from my tasks” |
-| Clear completed tasks | “Clear completed tasks” |
-
-Timers are for the current Jarvis session; the to-do list is saved locally.
 
 ## Saved memory
 
@@ -152,19 +129,9 @@ Set up from the menu: **Set up Gmail**. Select a Google OAuth Desktop client JSO
 - Provide exact text: **“Draft email to name@example.com subject Meeting update body The meeting starts at 3 PM.”**
 - Sending requires reviewing the recipient, subject, and full body in a confirmation dialog. No email is sent until **Send email** is chosen.
 
-## Spotify and optional packages
+## Optional packages
 
-- Set up Spotify from the menu: **Set up Spotify**; provide a Spotify Client ID and finish browser sign-in. Playback controls require an available Spotify device; some playback features require Premium.
-- Commands: **“Play [song/artist/playlist/album]”**, **“Pause Spotify”**, **“Resume music”**, **“Next song”**, **“Previous track”**, **“What’s playing?”**, **“Repeat this song”**, **“Loop this playlist”**, **“Turn repeat off.”**
 - Install a named PyPI package by voice, for example **“Jarvis, install package requests”**. Jarvis validates the package name and asks before pip downloads and installs it. **“Install requirements”** opens a picker for `requirements.txt`, displays all parsed packages, and asks before installing; pip flags, URLs, and local/VCS dependencies are rejected. The approved-package menu remains available.
-
-## Telegram calls and Android control
-
-- Choose **Set up Telegram calls** and install the listed optional packages using **Install approved Python package**. Create Telegram API credentials at [my.telegram.org/apps](https://my.telegram.org/apps) and use a separate Telegram account for JARVIS, not your personal account.
-- The API hash is stored in Windows Credential Manager. After local confirmation, Telethon saves a reusable session file in your Windows user profile. This session grants access to the dedicated Telegram account; never share the session file, OTP, two-step password, or API hash.
-- Incoming calls ask for PC approval by default. Enable **Auto-answer incoming Telegram calls** to answer all callers; enabling it requires a warning confirmation and the setting persists. Outgoing calls require a separate confirmation. **Call Telegram contact** accepts an `@username` or numeric user ID; **Hang up Telegram call** ends the active call, and **Disconnect Telegram calls** ends the client connection without deleting its saved session.
-- Telegram calls have no per-minute charge but use internet data. Voice is transcribed locally and summarized in JARVIS chat after hang-up; JARVIS's configured AI provider may receive the transcript for command handling, and neural voice replies use Edge TTS. This is an experimental user-account integration, not the official Telegram Bot API.
-- For laptop-to-phone screen control, choose **Control Android phone**, connect by USB, enable Android USB debugging, and approve this PC on the phone. The scrcpy mirror is manual; JARVIS does not silently send texts or place calls.
 
 ## API and voice settings
 
@@ -172,8 +139,8 @@ Set up from the menu: **Set up Gmail**. Select a Google OAuth Desktop client JSO
 - Choose **Set up local AI (Ollama)** to make a local model the first provider, with configured cloud providers as fallback. Install Ollama separately, then run `ollama pull qwen2.5-coder:3b` (default). The local API is restricted to localhost; web searches and image requests skip this text-only model. Clear the model name in setup to disable local AI.
 - Local model choice depends on hardware. `qwen2.5-coder:1.5b` is smaller and quicker; `qwen2.5-coder:3b` is a compact coding balance; `qwen2.5-coder:7b` uses more memory and may produce stronger code. The downloaded model sizes are about 986 MB, 1.9 GB, and 4.7 GB respectively.
 - **Learning examples:** enable **Opt in to learning examples** from the tray/orb menu to store chat pairs locally as unapproved drafts. Correct recognized speech with **Correct voice transcript** on a user message; speech corrections are stored separately. Use **Review / export learning examples** to approve, edit, delete, and export approved chat pairs to JSONL. Voice corrections are not included in the chat fine-tuning export. Capture is off by default; the JSONL file contains user content, so review it before sharing with a training service. This collects examples only; it does not automatically train or modify the model.
-- Voice controls: **Listen now**, **Calibrate microphone**, **Wake word: Hey Jarvis**, **Mute Jarvis’s voice**, and voice selection are in the orb/tray menu or chat panel.
-- Other menu actions include changing the avatar, hiding Jarvis when idle, opening timers, and quitting Jarvis.
+- Voice controls: **Listen now**, **Calibrate microphone**, **Wake word: Hey Jarvis**, and **Mute DAN’s voice** are in the orb/tray menu or chat panel.
+- Other menu actions include hiding DAN when idle and quitting DAN.
 
 ## Limits and where actions live
 
@@ -181,5 +148,5 @@ Set up from the menu: **Set up Gmail**. Select a Google OAuth Desktop client JSO
 - Code editing and skill installation use the **Coding Assistant** panel, not a spoken natural-language command.
 - Workflow creation and graph editing use the **Workflow Automations** panel. The editor has the node types listed above; it does not currently provide all n8n integrations or node features.
 - Specialist agent creation and profile management use **Agent Studio**. Jarvis routes a task to a specialist when the command names that agent, such as “Ask my diagnostics agent to …”.
-- Gmail, Spotify, Telegram calls, screen actions, and AI features require their respective setup or optional packages.
+- Gmail, screen actions, and AI features require their respective setup or optional packages.
 - The command examples are based on the current code. If a phrase is not recognized, try the menu action or rephrase it with the feature’s explicit verb (for example, “convert”, “summarize”, “open”, or “set a timer”).

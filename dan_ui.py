@@ -13,7 +13,6 @@ from dan_core import (
     ACC2,
     ACC3,
     Brain,
-    CURRENT,
     CYAN,
     ICON_ICO,
     ICON_PNG,
@@ -58,15 +57,11 @@ from dan_core import (
     STYLE,
     Signal,
     TEXT,
-    VOICES,
     _HOME,
     close_windows,
     convert_to_md,
-    desktop_icon_center,
-    fmt_clock,
     get_app_index,
     has_ai,
-    human_dur,
     list_windows,
     load_conf,
     json,
@@ -76,21 +71,17 @@ from dan_core import (
     os,
     pix_to_b64,
     pyautogui,
-    quote,
     read_api_secret,
     special_dir,
     store_api_secret,
     threading,
     time,
-    todo_load,
-    todo_save,
     traceback,
     update_conf,
 )
 
 from dan_voice import (
     Voice,
-    alarm,
     ping,
     speak,
 )
@@ -107,11 +98,8 @@ import dan_learning
 import dan_installer
 import dan_coding
 import dan_calls
-import dan_phone
-import dan_telegram
 import dan_gmail
 import dan_n8n
-import dan_hologram
 import webbrowser
 
 def style_menu(m):
@@ -236,13 +224,6 @@ class ProjectBuildSignals(QObject):
 
 class PackageInstallSignals(QObject):
     finished = Signal(str, str)  # package, error
-
-
-class TelegramCallSignals(QObject):
-    auth_requested = Signal(str, str, object)
-    incoming_call = Signal(int, str)
-    status = Signal(str, str)
-    failed = Signal(str)
 
 
 class ProjectBuilderWindow(Panel):
@@ -2259,7 +2240,7 @@ class ChatMessage(QWidget):
             badge = QLabel("J")
             badge.setObjectName("assistantBadge")
             heading.addWidget(badge)
-        label = QLabel("YOU" if role == "you" else "J.A.R.V.I.S")
+        label = QLabel("YOU" if role == "you" else "DAN")
         label.setObjectName("messageRole")
         heading.addWidget(label)
         heading.addStretch(1)
@@ -2275,10 +2256,6 @@ class ChatMessage(QWidget):
             self.thinking_label = QLabel("Working on your request")
             self.thinking_label.setObjectName("thinkingLabel")
             card_layout.addWidget(self.thinking_label)
-            self._dots = 0
-            self._thinking_timer = QTimer(self)
-            self._thinking_timer.timeout.connect(self._animate_thinking)
-            self._thinking_timer.start(420)
             self.markdown = None
         else:
             self.markdown = QTextBrowser()
@@ -2334,10 +2311,6 @@ class ChatMessage(QWidget):
             "QTextBrowser#messageMarkdown { background: transparent; border: none; color: #E8EDF5; }")
         self.setMaximumWidth(max_width)
 
-    def _animate_thinking(self):
-        self._dots = (self._dots + 1) % 4
-        self.thinking_label.setText("Working on your request" + "." * self._dots)
-
     def _fit_markdown(self):
         if self.markdown is None:
             return
@@ -2371,7 +2344,7 @@ class ChatWindow(Panel):
 
         identity = QHBoxLayout()
         brand = QVBoxLayout()
-        title = QLabel("J.A.R.V.I.S")
+        title = QLabel("DAN")
         title.setObjectName("chatBrand")
         subtitle = QLabel("PERSONAL DESKTOP INTELLIGENCE")
         subtitle.setObjectName("chatSubtitle")
@@ -2417,7 +2390,6 @@ class ChatWindow(Panel):
         chips.setSpacing(6)
         for label, fn in (("✂  Snip", lambda: dog.begin_capture("snip")),
                           ("🖥  Screen", lambda: dog.begin_capture("full")),
-                          ("📝  Tasks", dog.show_todo),
                           ("⌘  Build", lambda: dog.open_project_builder())):
             button = QPushButton(label)
             button.setObjectName("chip")
@@ -2606,253 +2578,6 @@ class ChatWindow(Panel):
             self.add(role, text)
         self._mute_label()
 
-class TodoWindow(Panel):
-    def __init__(self):
-        super().__init__("TASKS", (340, 440), "todo")
-        self.lst = QListWidget(); self.body.addWidget(self.lst, 1)
-        self.inp = QLineEdit(); self.inp.setPlaceholderText("Add a task…")
-        self.inp.returnPressed.connect(self.add)
-        self.body.addWidget(self.inp)
-        row = QHBoxLayout(); row.setSpacing(6)
-        d = QPushButton("Delete selected"); d.setObjectName("chip"); d.clicked.connect(self.delete_selected)
-        c = QPushButton("Clear done"); c.setObjectName("chip"); c.clicked.connect(self.clear_done)
-        row.addWidget(d); row.addWidget(c); row.addStretch(1); self.body.addLayout(row)
-        self.lst.itemChanged.connect(self.changed)
-        self.reload()
-
-    def reload(self):
-        self.lst.blockSignals(True)
-        self.lst.clear()
-        for it in todo_load():
-            li = QListWidgetItem(it["t"])
-            li.setFlags(li.flags() | Qt.ItemIsUserCheckable)
-            li.setCheckState(Qt.Checked if it["done"] else Qt.Unchecked)
-            f = li.font(); f.setStrikeOut(it["done"]); li.setFont(f)
-            self.lst.addItem(li)
-        self.lst.blockSignals(False)
-
-    def _items(self):
-        return [{"t": self.lst.item(i).text(), "done": self.lst.item(i).checkState() == Qt.Checked}
-                for i in range(self.lst.count())]
-
-    def changed(self, _):
-        todo_save(self._items())
-        QTimer.singleShot(0, self.reload)
-
-    def add(self):
-        text = self.inp.text().strip()
-        if text:
-            items = self._items(); items.append({"t": text[0].upper() + text[1:], "done": False})
-            todo_save(items); self.inp.clear(); self.reload()
-
-    def delete_selected(self):
-        rows = {self.lst.row(i) for i in self.lst.selectedItems()}
-        todo_save([x for k, x in enumerate(self._items()) if k not in rows]); self.reload()
-
-    def clear_done(self):
-        todo_save([x for x in self._items() if not x["done"]]); self.reload()
-
-class HologramCanvas(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.vertices, self.faces = [], []
-        self.yaw = self.pitch = self.depth = 0.0
-        self.zoom = 1.0
-        self.neutral = True
-        self.setMinimumSize(480, 360)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QColor(5, 13, 24))
-        painter.setPen(QPen(QColor(30, 110, 145, 55), 1))
-        for x in range(0, self.width(), 28): painter.drawLine(x, 0, x, self.height())
-        for y in range(0, self.height(), 28): painter.drawLine(0, y, self.width(), y)
-        if not self.vertices:
-            painter.setPen(QColor(120, 185, 210))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Load a local .obj model to display its hologram")
-            return
-        cy, sy = math.cos(self.yaw), math.sin(self.yaw)
-        cp, sp = math.cos(self.pitch), math.sin(self.pitch)
-        scale = min(self.width(), self.height()) * 0.32 * self.zoom
-        projected = []
-        for x, y, z in self.vertices:
-            x, z = x * cy - z * sy, x * sy + z * cy
-            y, z = y * cp - z * sp, y * sp + z * cp
-            perspective = 3.5 / max(1.0, 3.5 + z + self.depth)
-            projected.append(QPointF(self.width()/2 + x*scale*perspective,
-                                     self.height()/2 - y*scale*perspective))
-        painter.setPen(QPen(QColor(65, 235, 255, 175), 1))
-        for face in self.faces:
-            for a, b in ((face[0], face[1]), (face[1], face[2]), (face[2], face[0])):
-                painter.drawLine(projected[a], projected[b])
-        painter.setPen(QColor(115, 250, 255, 165))
-        painter.drawText(12, 22, "NEUTRAL · PAUSED" if self.neutral else "GESTURE CONTROL ACTIVE")
-
-
-class HologramWindow(Panel):
-    """Experimental local OBJ viewer with explicitly started camera gestures."""
-    def __init__(self, dog):
-        super().__init__("EXPERIMENTAL HOLOGRAM", (1100, 740), "hologram")
-        self.setWindowFlags(Qt.Window)
-        self.setMinimumSize(880, 620)
-        icon_path = ICON_ICO if os.path.exists(ICON_ICO) else ICON_PNG
-        if os.path.exists(icon_path): self.setWindowIcon(QIcon(icon_path))
-        self.dog = dog
-        self.worker = None
-        self.last_x = None
-        self.last_y = None
-        self.last_depth_width = None
-        self.filtered_depth_width = None
-        self.body.addWidget(QLabel("Experimental · local .obj models · camera stays off until you start a session"))
-        controls = QHBoxLayout()
-        self.model_label = QLabel("No model loaded")
-        controls.addWidget(self.model_label, 1)
-        choose = QPushButton("Import .obj model")
-        choose.clicked.connect(self._choose_model)
-        controls.addWidget(choose)
-        self.camera_button = QPushButton("Start webcam session")
-        self.camera_button.setProperty("accent", True)
-        self.camera_button.clicked.connect(self._toggle_camera)
-        controls.addWidget(self.camera_button)
-        self.body.addLayout(controls)
-        row = QHBoxLayout()
-        self.canvas = HologramCanvas()
-        sample_model = Path(__file__).resolve().parent / "examples" / "hologram_sample.obj"
-        try:
-            if sample_model.is_file():
-                self.canvas.vertices, self.canvas.faces = dan_hologram.load_obj(str(sample_model))
-                self.model_label.setText("hologram_sample.obj · sample")
-        except (OSError, ValueError):
-            pass
-        row.addWidget(self.canvas, 3)
-        self.camera_view = QLabel("CAMERA OFF")
-        self.camera_view.setAlignment(Qt.AlignCenter)
-        self.camera_view.setMinimumSize(320, 180)
-        self.camera_view.setStyleSheet("background:#070b12;color:#7fa9b7;border:1px solid #254052")
-        row.addWidget(self.camera_view, 2)
-        self.body.addLayout(row, 1)
-        self.hand_badges = QHBoxLayout()
-        self.left_hand_badge = QLabel("LEFT HAND · WAITING")
-        self.right_hand_badge = QLabel("RIGHT HAND · WAITING")
-        for badge in (self.left_hand_badge, self.right_hand_badge):
-            badge.setAlignment(Qt.AlignCenter)
-            badge.setStyleSheet("background:#111d2b;color:#83dff2;border:1px solid #28536a;border-radius:8px;padding:8px;font-weight:600")
-            self.hand_badges.addWidget(badge)
-        self.body.addLayout(self.hand_badges)
-        self.status = QLabel("Make a fist with your LEFT hand. Then move your RIGHT hand toward the camera to zoom in, or gradually back to zoom out. Release the fist to exit depth zoom.")
-        self.status.setWordWrap(True)
-        self.body.addWidget(self.status)
-
-    def _choose_model(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import local 3D model", "", "Wavefront OBJ (*.obj)")
-        if not path: return
-        try:
-            self.canvas.vertices, self.canvas.faces = dan_hologram.load_obj(path)
-        except (OSError, ValueError) as error:
-            QMessageBox.warning(self, "Couldn't import model", str(error)); return
-        self.model_label.setText(os.path.basename(path))
-        self.canvas.update()
-
-    def _toggle_camera(self):
-        if self.worker:
-            self.worker.stop()
-            self.worker = None
-            self.camera_button.setText("Start webcam session")
-            self.camera_view.setText("CAMERA OFF")
-            self.status.setText("Camera stopped; no frames are saved or uploaded.")
-            return
-        if not importlib.util.find_spec("cv2") or not importlib.util.find_spec("mediapipe"):
-            QMessageBox.information(self, "Gesture packages required",
-                                    "Install ‘opencv-python’ and ‘mediapipe’ from Jarvis's approved package installer, then reopen this panel.")
-            return
-        answer = QMessageBox.question(self, "Start webcam session?",
-                                      "Jarvis will use your webcam locally for hand tracking while this session is active. "
-                                      "Frames are not saved or sent to an AI provider. Continue?",
-                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes: return
-        self.worker = dan_hologram.CameraWorker()
-        self.worker.signals.frame.connect(self._camera_frame)
-        self.worker.signals.failed.connect(self._camera_failed)
-        self.worker.start()
-        self.camera_button.setText("Stop webcam session")
-        self.last_depth_width = self.filtered_depth_width = None
-        self.status.setText("WEBCAM ACTIVE · make a LEFT fist, then move your RIGHT hand toward / away from the camera to zoom")
-
-    def _camera_frame(self, frame, gesture, control):
-        h, w, _ = frame.shape
-        image = QImage(frame.data, w, h, 3*w, QImage.Format_RGB888).copy()
-        self.camera_view.setPixmap(QPixmap.fromImage(image).scaled(
-            self.camera_view.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        self.status.setText("WEBCAM ACTIVE · " + gesture)
-        states = control["hands"]
-        left_hand = next((hand for hand in states if hand.get("label") == "left"), None)
-        right_hand = next((hand for hand in states if hand.get("label") == "right"), None)
-        for badge, hand, side in ((self.left_hand_badge, left_hand, "LEFT HAND"),
-                                  (self.right_hand_badge, right_hand, "RIGHT HAND")):
-            if hand is None:
-                badge.setText(side + " · NO HAND")
-            elif hand["fist"]:
-                badge.setText(side + " · FIST DETECTED")
-            else:
-                badge.setText(side + (" · DEPTH ZOOM" if left_hand and left_hand["fist"] and side == "RIGHT HAND"
-                                      else " · TRACKED"))
-
-        neutral = control["neutral"]
-        self.canvas.neutral = neutral
-        depth_mode = bool(left_hand and left_hand["fist"] and right_hand and not right_hand["fist"])
-        if depth_mode:
-            width = right_hand["width"]
-            if self.filtered_depth_width is None:
-                self.filtered_depth_width = width
-                self.last_depth_width = width
-            else:
-                self.filtered_depth_width = self.filtered_depth_width * 0.78 + width * 0.22
-                delta = self.filtered_depth_width - self.last_depth_width
-                if abs(delta) > 0.0012:
-                    self.canvas.zoom = max(0.35, min(2.8, self.canvas.zoom + delta * 8.0))
-                self.last_depth_width = self.filtered_depth_width
-        else:
-            self.last_depth_width = self.filtered_depth_width = None
-
-        # Keep steering available outside the deliberate left-fist depth-zoom mode.
-        steering_hand = None
-        if not neutral and not depth_mode:
-            if len(states) > 1:
-                candidates = [hand for hand in states if not hand["fist"]]
-                steering_hand = min(candidates, key=lambda hand: hand["x"]) if candidates else None
-            elif states and not states[0]["fist"]:
-                steering_hand = states[0]
-        if steering_hand is not None:
-            x, y = steering_hand["x"], steering_hand["y"]
-            if self.last_x is not None:
-                self.canvas.yaw += (x - self.last_x) * 4.5
-                self.canvas.pitch = max(-1.4, min(1.4, self.canvas.pitch + (y-self.last_y)*3.5))
-                self.canvas.depth = max(-1.0, min(1.0, self.canvas.depth + (0.5-y)*0.01))
-            self.last_x, self.last_y = x, y
-        else:
-            self.last_x = self.last_y = None
-        if neutral:
-            self.status.setText("BOTH FISTS · CONTROLS PAUSED" if len(states) > 1 else "FIST HOLD · HAND CONTROL PAUSED")
-        elif depth_mode:
-            self.status.setText("DEPTH ZOOM ACTIVE · move the right hand toward the camera to zoom in; move it back to zoom out")
-        elif left_hand and left_hand["fist"]:
-            self.status.setText("LEFT FIST DETECTED · waiting for the right hand")
-        else:
-            self.status.setText("WEBCAM ACTIVE · " + gesture + " · make a left fist to enable depth zoom")
-        self.canvas.update()
-
-    def _camera_failed(self, message):
-        self._toggle_camera()
-        self.status.setText("Camera session stopped: " + message)
-
-    def closeEvent(self, event):
-        if self.worker:
-            self.worker.stop()
-            self.worker = None
-        super().closeEvent(event)
-
-
 class Dog(QWidget):
     """The floating avatar (class name kept from the old Buddy version)."""
     recycle_result = Signal(str, str)
@@ -2870,7 +2595,7 @@ class Dog(QWidget):
         self.move(scr.right() - self.WIN_W - 20, scr.bottom() - self.WIN_H - 5)
         self.core = QPixmap(ICON_PNG) if os.path.exists(ICON_PNG) else QPixmap()
 
-        self.state = "idle"      # idle, listening, think, happy, dance, sleep
+        self.state = "idle"      # idle, listening, think, happy, sleep
         self.listening_since = 0.0
         self.bubble = ""
         self.bubble_until = 0
@@ -2882,14 +2607,12 @@ class Dog(QWidget):
         self.auto_hide = bool(load_conf().get("auto_hide", True))   # hide the orb when Jarvis is idle
         self.hide_at = time.time() + 8
 
-        self.timers = []                 # {"end": epoch, "label": str}
         self.chat_log = []               # [(role, text)]
         self.last_learning_prompt = ""
         self.chat = None
         self.project_builder = None
         self.coding_assistant = None
         self.agent_manager = None
-        self.hologram_window = None
         self.workflow_builder = None
         self.workflow_runtime_signals = WorkflowRuntimeSignals()
         self.workflow_runtime_signals.finished.connect(self._workflow_runtime_finished)
@@ -2898,49 +2621,24 @@ class Dog(QWidget):
             _HOME, special_dir("desktop"), self.workflow_runtime_signals.finished.emit,
             self.workflow_runtime_signals.notification.emit)
         self.workflow_runner.start()
-        self.todo_win = None
         self.pending_img = None          # base64 PNG waiting for the next question
         self.pending_img_mode = "doubt"
         self._cap_mode = "snip"; self._cap_auto = None; self.snip = None
 
         self.progress, self.progress_label = None, ""     # 0..1 while converting files
-        self.file_motion = None
-        self.file_motion_queue = []
-        self.file_action_label = ""
         self.package_install_signals = PackageInstallSignals()
         self.package_install_signals.finished.connect(self._package_install_finished)
         self.call_summary_signals = dan_calls.CallSummarySignals()
         self.call_summary_signals.summary_ready.connect(self.on_whatsapp_summary)
         self.call_summary_signals.failed.connect(self.on_whatsapp_summary_failed)
         self.call_audio_server = None
-        self.phone_call_server = None
-        self.telegram_call_service = None
-        self.telegram_calls_ready = False
-        self.telegram_auto_answer = bool(load_conf().get("telegram_auto_answer", False))
-        self.telegram_auto_answer_action = QAction("Auto-answer incoming Telegram calls", self)
-        self.telegram_auto_answer_action.setCheckable(True)
-        self.telegram_auto_answer_action.setChecked(self.telegram_auto_answer)
-        self.telegram_auto_answer_action.toggled.connect(self.set_telegram_auto_answer)
-        self.telegram_call_signals = TelegramCallSignals()
-        self.telegram_call_signals.auth_requested.connect(self._telegram_auth_requested)
-        self.telegram_call_signals.incoming_call.connect(self._telegram_incoming_call)
-        self.telegram_call_signals.status.connect(self._telegram_call_status)
-        self.telegram_call_signals.failed.connect(self._telegram_call_failed)
         self.brain, self.voice = Brain(), Voice()
-        self.phone_brain = Brain()
         self.brain.reply.connect(self.on_reply)
         self.brain.ui_action.connect(self.on_ui_action)
         self.brain.email_confirmation.connect(self.on_email_confirmation)
         self.brain.convert_paths.connect(self.convert_files)
-        self.brain.timer_req.connect(self.on_timer)
         self.brain.file_action.connect(self.begin_file_action)
-        self.phone_brain.reply.connect(self.on_phone_brain_reply)
-        self.phone_brain.ui_action.connect(self.on_ui_action)
-        self.phone_brain.email_confirmation.connect(self.on_phone_email_confirmation)
-        self.phone_brain.convert_paths.connect(self.convert_files)
-        self.phone_brain.timer_req.connect(self.on_timer)
-        self.phone_brain.file_action.connect(self.begin_file_action)
-        self.recycle_result.connect(self.finish_delete_animation)
+        self.recycle_result.connect(self.finish_recycle)
         self.setAcceptDrops(True)
         self.voice.heard.connect(self.on_heard)
         self.voice.failed.connect(self.on_voice_failed)
@@ -2950,8 +2648,6 @@ class Dog(QWidget):
         QApplication.instance().aboutToQuit.connect(self.voice.stop)
         QApplication.instance().aboutToQuit.connect(self.workflow_runner.stop)
         QApplication.instance().aboutToQuit.connect(self.stop_call_audio_server)
-        QApplication.instance().aboutToQuit.connect(self.stop_phone_call_server)
-        QApplication.instance().aboutToQuit.connect(self.stop_telegram_calls)
         threading.Thread(target=get_app_index, daemon=True).start()                                   # scan installed apps
         self.voice.start()
 
@@ -2959,7 +2655,7 @@ class Dog(QWidget):
         if QSystemTrayIcon.isSystemTrayAvailable():
             icon = QIcon(ICON_ICO if os.path.exists(ICON_ICO) else ICON_PNG)
             self.tray = QSystemTrayIcon(icon, self)
-            self.tray.setToolTip("J.A.R.V.I.S")
+            self.tray.setToolTip("DAN")
             tm = style_menu(QMenu())
             tm.addAction("💬 Chat", self.open_chat)
             tm.addAction("🤖 Agent Studio", self.open_agent_manager)
@@ -2967,13 +2663,6 @@ class Dog(QWidget):
             tm.addAction("🎤 Listen now", self.start_voice)
             tm.addAction("🎚 Calibrate microphone", self.calibrate_voice)
             tm.addAction("📦 Install approved Python package", self.install_approved_package)
-            tm.addAction("📞 Set up Telegram calls", self.setup_telegram_calls)
-            tm.addAction(self.telegram_auto_answer_action)
-            tm.addAction("📲 Call Telegram contact", self.call_telegram_contact)
-            tm.addAction("⏹ Hang up Telegram call", self.hang_up_telegram_call)
-            tm.addAction("🔌 Disconnect Telegram calls", self.disconnect_telegram_calls)
-            tm.addAction("🪞 Control Android phone", self.start_android_mirror)
-            tm.addAction("✨ Experimental 3D hologram & hand control", self.open_hologram)
             tm.addAction("🦙 Set up local AI (Ollama)", self.setup_local_ai)
             learning_action = tm.addAction("📚 Opt in to learning examples")
             learning_action.setCheckable(True)
@@ -3013,12 +2702,12 @@ class Dog(QWidget):
 
     def _busy(self):
         if (self.state in ("listening", "think") or self.progress is not None
-                or time.time() < self.talk_until or self.drag is not None or self.file_motion is not None):
+                or time.time() < self.talk_until or self.drag is not None):
             return True
         if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
             return True                                              # a dialog or menu is open
         return any(w is not None and w.isVisible()
-                   for w in (self.chat, self.todo_win, self.snip, self.workflow_builder,
+                   for w in (self.chat, self.snip, self.workflow_builder,
                              self.agent_manager))
 
     def _workflow_runtime_finished(self, execution):
@@ -3033,70 +2722,15 @@ class Dog(QWidget):
         self.on_reply(message, "happy", message)
 
     def begin_file_action(self, operation, path):
-        if self.file_motion is not None:
-            self.file_motion_queue.append((operation, path))
+        if operation != "delete":
             return
-        home = self.pos()
-        try:
-            import pywintypes
-        except ImportError:
-            pywintypes = None
-        win_errors = (OSError, ImportError) + ((pywintypes.error,) if pywintypes else ())
-        try:
-            center = desktop_icon_center(path)
-        except win_errors as e:
-            center = None
-            self.say_bubble(f"Desktop icon tracking unavailable: {e}", 5)
-        if center is None:
-            self.say_bubble("Desktop icon not visible; animating to the screen center.", 5)
-            fallback = QApplication.primaryScreen().availableGeometry().center()
-            center = (fallback.x(), fallback.y())
-        screen = QApplication.screenAt(QPointF(*center).toPoint()) or QApplication.primaryScreen()
-        area = screen.availableGeometry()
-        target = QPointF(center[0] - self.WIN_W / 2, center[1] - (self.BUB_H + 108)).toPoint()
-        target.setX(max(area.left(), min(target.x(), area.right() - self.WIN_W + 1)))
-        target.setY(max(area.top(), min(target.y(), area.bottom() - self.WIN_H + 1)))
-        self.file_motion = {
-            "operation": operation, "path": path, "home": home, "target": target,
-            "phase": "out", "started": time.monotonic(), "duration": 0.85,
-        }
-        self.file_action_label = "CREATED" if operation == "created" else "TO RECYCLE BIN"
-        self.reveal(6)
-        self.set_state("think")
-        self.update()
-
-    def _tick_file_motion(self, now):
-        motion = self.file_motion
-        if motion is None:
+        answer = QMessageBox.question(
+            self, "Confirm deletion", f"Move this item to the Recycle Bin?\n\n{path}",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            self.on_reply("Cancelled. Nothing was deleted.", "idle")
             return
-        phase = motion["phase"]
-        elapsed = now - motion["started"]
-        if phase in ("out", "return"):
-            amount = min(1.0, elapsed / motion["duration"])
-            eased = (1 - math.cos(math.pi * amount)) / 2
-            start, end = ((motion["home"], motion["target"]) if phase == "out"
-                          else (motion["target"], motion["home"]))
-            hover = math.sin(amount * math.pi * 2) * 12
-            self.move(round(start.x() + (end.x() - start.x()) * eased),
-                      round(start.y() + (end.y() - start.y()) * eased + hover))
-            if amount >= 1:
-                self.move(end)
-                if phase == "out":
-                    if motion["operation"] == "delete":
-                        self.file_action_label = "MOVING TO RECYCLE BIN"
-                        self.file_motion.update(phase="working", started=now)
-                        threading.Thread(target=self._recycle_in_background,
-                                         args=(motion["path"],), daemon=True).start()
-                    else:
-                        self.file_motion.update(phase="hold", started=now)
-                else:
-                    self.file_motion = None
-                    if self.file_motion_queue:
-                        next_action = self.file_motion_queue.pop(0)
-                        self.begin_file_action(*next_action)
-        elif phase == "hold" and elapsed >= 0.35:
-            self.file_motion.update(phase="return", started=now)
-        self.update()
+        threading.Thread(target=self._recycle_in_background, args=(path,), daemon=True).start()
 
     def _recycle_in_background(self, path):
         try:
@@ -3106,19 +2740,13 @@ class Dog(QWidget):
             error = str(e)
         self.recycle_result.emit(path, error)
 
-    def finish_delete_animation(self, path, error):
-        if self.file_motion is None or self.file_motion["path"] != path:
-            return
+    def finish_recycle(self, path, error):
         if error:
-            self.file_action_label = "COULDN'T MOVE"
             self.on_reply(f"I couldn't move it to the Recycle Bin: {error}", "sad",
                           "I couldn't move it to the Recycle Bin.")
         else:
-            self.file_action_label = "MOVED TO RECYCLE BIN"
             self.on_reply(f"Moved to the Recycle Bin: {os.path.basename(path)}",
                           "happy", "Moved to the Recycle Bin.")
-        self.file_motion.update(phase="hold", started=time.monotonic())
-        self.update()
 
     def set_auto_hide(self, on):
         self.auto_hide = bool(on)
@@ -3258,361 +2886,6 @@ class Dog(QWidget):
             self.on_reply("Couldn't open WhatsApp Web in the default browser.", "sad",
                           "I couldn't open WhatsApp Web.")
 
-    def setup_phone_voice(self):
-        try:
-            if self.phone_call_server is None:
-                self.phone_call_server = dan_phone.PhoneCallServer(self.handle_phone_message)
-            port = self.phone_call_server.start()
-        except (OSError, RuntimeError, ValueError) as error:
-            self.on_reply(f"Couldn't start the private phone voice page: {error}", "sad",
-                          "I couldn't start the phone voice page.")
-            return
-
-        pairing_url = f"http://127.0.0.1:{port}/#{self.phone_call_server.token}"
-        tailscale_command = f"tailscale serve {port}"
-        tailscale_note = ("Tailscale was found on this PC. Sign in on both the PC and Android phone, "
-                          "then run this command in a terminal to share the page only with your tailnet "
-                          "while the command remains running:"
-                          if dan_phone.find_tailscale() else
-                          "Install and sign in to Tailscale on both the PC and Android phone first. "
-                          "Then run this command in a terminal to share the page only with your tailnet "
-                          "while the command remains running:")
-        box = QMessageBox(self)
-        box.setWindowTitle("Private JARVIS phone voice")
-        box.setIcon(QMessageBox.Information)
-        box.setText("The local voice page is ready.")
-        box.setInformativeText(
-            "This is a private browser voice session, not a carrier phone call. Your phone must have the "
-            "page open for JARVIS's incoming-call alert. Voice is transcribed locally, then routed through "
-            "JARVIS's existing command handler. Approval dialogs for sensitive actions still appear on the PC.")
-        box.setDetailedText(
-            f"{tailscale_note}\n\n{tailscale_command}\n\n"
-            "Leave that terminal open while using the phone page; press Ctrl+C there to stop sharing.\n\n"
-            "Tailscale prints the private URL. On the phone, open that URL followed by /# and this pairing token:\n"
-            f"{self.phone_call_server.token}\n\n"
-            f"Test locally on this PC:\n{pairing_url}\n\n"
-            "The local server listens on 127.0.0.1 only. Keep the pairing token private.")
-        copy_link = box.addButton("Copy local test link", QMessageBox.AcceptRole)
-        copy_command = box.addButton("Copy Tailscale command", QMessageBox.ActionRole)
-        open_local = box.addButton("Test on this PC", QMessageBox.ActionRole)
-        box.addButton(QMessageBox.Close)
-        box.exec()
-        if box.clickedButton() is copy_link:
-            QApplication.clipboard().setText(pairing_url)
-            self.say_bubble("Copied the private local test link.", 5)
-        elif box.clickedButton() is copy_command:
-            QApplication.clipboard().setText(tailscale_command)
-            self.say_bubble("Copied the Tailscale Serve command.", 5)
-        elif box.clickedButton() is open_local:
-            if not webbrowser.open(pairing_url):
-                self.on_reply("Couldn't open the local phone voice page.", "sad",
-                              "I couldn't open the phone voice page.")
-
-    def setup_telegram_calls(self):
-        if self.telegram_call_service is not None:
-            QMessageBox.information(self, "Telegram calls", "Telegram calls are already connected.")
-            return
-
-        modules = ("pytgcalls", "telethon", "av", "edge_tts", "numpy", "faster_whisper")
-        missing = [module for module in modules if importlib.util.find_spec(module) is None]
-        if missing:
-            QMessageBox.information(
-                self, "Telegram call dependencies",
-                "Install these approved packages from the JARVIS package installer, then choose "
-                "'Set up Telegram calls' again:\n\n" + ", ".join(missing)
-                + "\n\nPyTgCalls calls require the `py-tgcalls[telethon]` package.")
-            return
-
-        conf = load_conf()
-        api_id = conf.get("telegram_api_id", "")
-        api_hash = ""
-        try:
-            api_hash = read_api_secret("telegram_api_hash") or ""
-        except OSError as error:
-            self.on_reply(f"Couldn't read the saved Telegram API hash: {error}", "sad",
-                          "I couldn't read the Telegram API hash.")
-            return
-
-        if not api_id:
-            api_id, ok = QInputDialog.getText(
-                self, "Telegram API setup", "Telegram API ID from https://my.telegram.org/apps:")
-            if not ok or not api_id.strip():
-                return
-        try:
-            api_id = int(api_id)
-            if api_id <= 0:
-                raise ValueError
-        except (TypeError, ValueError):
-            QMessageBox.warning(self, "Telegram API setup", "The Telegram API ID must be a positive number.")
-            return
-
-        if not api_hash:
-            api_hash, ok = QInputDialog.getText(
-                self, "Telegram API setup", "Telegram API hash:", QLineEdit.Password)
-            if not ok or not api_hash.strip():
-                return
-            try:
-                store_api_secret("telegram_api_hash", api_hash.strip())
-            except OSError as error:
-                self.on_reply(f"Couldn't securely save the Telegram API hash: {error}", "sad",
-                              "I couldn't save the Telegram API hash.")
-                return
-        update_conf(telegram_api_id=api_id)
-
-        phone, ok = QInputDialog.getText(
-            self, "Dedicated Telegram account", "Phone number for the separate JARVIS Telegram account:")
-        if not ok or not phone.strip():
-            return
-
-        session_path = os.path.join(_HOME, ".jarvis_telegram_calls")
-        box = QMessageBox(self)
-        box.setWindowTitle("Confirm Telegram account access")
-        box.setIcon(QMessageBox.Warning)
-        box.setText("Connect the dedicated JARVIS Telegram account?")
-        box.setInformativeText(
-            "JARVIS will save a reusable Telegram login session in your Windows user profile. This session "
-            "can access that Telegram account, so use a separate account—not your personal account. "
-            "Incoming calls require PC approval by default; auto-answer is a separate, warned opt-in. "
-            "Telegram OTP/password prompts stay local and must never be shared in chat.")
-        box.setDetailedText(f"Session file: {session_path}.session")
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.button(QMessageBox.Yes).setText("Connect account")
-        box.button(QMessageBox.No).setText("Cancel")
-        box.setDefaultButton(QMessageBox.No)
-        if box.exec() != QMessageBox.Yes:
-            return
-
-        self.telegram_calls_ready = False
-        self.telegram_call_service = dan_telegram.TelegramCallService(
-            api_id=api_id,
-            api_hash=api_hash,
-            phone=phone,
-            message_handler=self.handle_phone_message,
-            auth_prompt=self._request_telegram_auth,
-            on_incoming=lambda user_id, name: self.telegram_call_signals.incoming_call.emit(
-                user_id, name),
-            on_status=lambda state, message: self.telegram_call_signals.status.emit(state, message),
-            on_error=self.telegram_call_signals.failed.emit,
-            session_path=session_path,
-        )
-        self.telegram_call_service.start()
-        self.say_bubble("Connecting to the dedicated Telegram account. Sign-in prompts will appear here.", 8)
-
-    def _request_telegram_auth(self, kind, prompt):
-        response = queue.Queue(maxsize=1)
-        self.telegram_call_signals.auth_requested.emit(kind, prompt, response)
-        try:
-            return response.get(timeout=300)
-        except queue.Empty as error:
-            raise RuntimeError("Telegram sign-in prompt timed out.") from error
-
-    def _telegram_auth_requested(self, kind, prompt, response):
-        title = "Telegram sign-in code" if kind == "code" else "Telegram two-step verification"
-        value, ok = QInputDialog.getText(self, title, prompt, QLineEdit.Password)
-        response.put(value.strip() if ok and value.strip() else None)
-
-    def _telegram_incoming_call(self, user_id, caller):
-        if self.telegram_call_service is None:
-            return
-        if self.telegram_auto_answer:
-            self.telegram_call_service.answer_incoming(user_id, True)
-            self.say_bubble(f"Auto-answering Telegram call from {caller}.", 7)
-            return
-
-        box = QMessageBox(self)
-        box.setWindowTitle("Incoming Telegram call")
-        box.setIcon(QMessageBox.Question)
-        box.setText(f"Answer Telegram call from {caller}?")
-        box.setInformativeText(
-            f"Telegram user ID: {user_id}. The call won't be answered unless you choose Answer.")
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.button(QMessageBox.Yes).setText("Answer call")
-        box.button(QMessageBox.No).setText("Decline")
-        box.setDefaultButton(QMessageBox.No)
-        accept = box.exec() == QMessageBox.Yes
-        self.telegram_call_service.answer_incoming(user_id, accept)
-
-    def _telegram_call_status(self, state, message):
-        if state in ("ready", "calling", "active", "idle"):
-            self.telegram_calls_ready = True
-        if state in ("ready", "calling", "active", "idle"):
-            self.say_bubble(message, 7)
-        if state == "transcript":
-            self.chat_log.append(("you", message))
-            if self.chat is not None and self.chat.isVisible():
-                self.chat.add("you", message)
-        if state == "summary":
-            summary = "Telegram call summary:\n" + message
-            self.chat_log.append(("jarvis", summary))
-            if self.chat is not None and self.chat.isVisible():
-                self.chat.add("jarvis", summary)
-            self.say_bubble("Telegram call summary is ready.", 8)
-
-    def set_telegram_auto_answer(self, enabled):
-        if enabled:
-            box = QMessageBox(self)
-            box.setWindowTitle("Auto-answer Telegram calls")
-            box.setIcon(QMessageBox.Warning)
-            box.setText("Automatically answer every incoming Telegram call?")
-            box.setInformativeText(
-                "This includes unknown callers. They will be able to speak to JARVIS, and their audio "
-                "will be transcribed locally for call replies and the after-call summary. Sensitive JARVIS "
-                "actions still require their existing approval dialogs.")
-            box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-            box.button(QMessageBox.Yes).setText("Enable auto-answer")
-            box.button(QMessageBox.No).setText("Keep manual approval")
-            box.setDefaultButton(QMessageBox.No)
-            if box.exec() != QMessageBox.Yes:
-                self.telegram_auto_answer_action.blockSignals(True)
-                self.telegram_auto_answer_action.setChecked(False)
-                self.telegram_auto_answer_action.blockSignals(False)
-                return
-
-        self.telegram_auto_answer = bool(enabled)
-        update_conf(telegram_auto_answer=self.telegram_auto_answer)
-        state = "enabled" if self.telegram_auto_answer else "disabled"
-        self.say_bubble(f"Telegram auto-answer {state}.", 6)
-
-    def _telegram_call_failed(self, error):
-        self.say_bubble(error, 10)
-        if self.chat is not None and self.chat.isVisible():
-            self.chat.add("jarvis", error)
-
-    def call_telegram_contact(self):
-        if self.telegram_call_service is None or not self.telegram_calls_ready:
-            QMessageBox.information(self, "Telegram calls", "Set up Telegram calls first.")
-            return
-        target, ok = QInputDialog.getText(
-            self, "Call Telegram contact", "Telegram @username or numeric user ID:")
-        if not ok or not target.strip():
-            return
-        box = QMessageBox(self)
-        box.setWindowTitle("Confirm Telegram call")
-        box.setIcon(QMessageBox.Question)
-        box.setText(f"Place a Telegram call to {target.strip()}?")
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.button(QMessageBox.Yes).setText("Call")
-        box.button(QMessageBox.No).setText("Cancel")
-        box.setDefaultButton(QMessageBox.No)
-        if box.exec() == QMessageBox.Yes:
-            try:
-                self.telegram_call_service.call_user(target)
-            except (TypeError, ValueError) as error:
-                QMessageBox.warning(self, "Telegram call", str(error))
-
-    def hang_up_telegram_call(self):
-        if self.telegram_call_service is None:
-            QMessageBox.information(self, "Telegram calls", "Telegram calls are not connected.")
-            return
-        self.telegram_call_service.hang_up()
-
-    def disconnect_telegram_calls(self):
-        if self.telegram_call_service is None:
-            QMessageBox.information(self, "Telegram calls", "Telegram calls are not connected.")
-            return
-        self.stop_telegram_calls()
-        self.say_bubble("Telegram calls disconnected. The saved local session remains available.", 6)
-
-    def stop_telegram_calls(self):
-        service, self.telegram_call_service = self.telegram_call_service, None
-        self.telegram_calls_ready = False
-        if service is not None:
-            service.stop()
-
-    def ring_phone_page(self):
-        if self.phone_call_server is None:
-            QMessageBox.information(
-                self, "JARVIS phone call",
-                "Set up the private phone voice page first. The page must be open on your phone to receive "
-                "a call alert.")
-            return
-        if not self.phone_call_server.ring():
-            QMessageBox.information(
-                self, "JARVIS phone call",
-                "A phone call is already ringing or active.")
-            return
-        self.say_bubble("Calling the phone page. Answer on your Android phone.", 7)
-
-    def stop_phone_call_server(self):
-        if self.phone_call_server is not None:
-            self.phone_call_server.stop()
-            self.phone_call_server = None
-
-    def handle_phone_message(self, text):
-        replies = []
-        self.chat_log.append(("you", text))
-        if self.chat is not None and self.chat.isVisible():
-            self.chat.add("you", text)
-        self.phone_brain.handle(
-            text, reply_callback=lambda message, mood, spoken: replies.append(
-                (message, mood, spoken)))
-        if not replies:
-            raise RuntimeError("JARVIS didn't produce a phone reply. Check the JARVIS window for details.")
-        message, _mood, _spoken = replies[-1]
-        self.chat_log.append(("jarvis", message))
-        if self.chat is not None and self.chat.isVisible():
-            self.chat.add("jarvis", message)
-        self.say_bubble(message, 7)
-        return message
-
-    def on_phone_brain_reply(self, text, mood, spoken=""):
-        self.on_reply(text, mood, spoken)
-
-    def start_android_mirror(self):
-        adb = dan_phone.find_adb()
-        scrcpy = dan_phone.find_scrcpy()
-        if not adb or not scrcpy:
-            missing = []
-            if not adb:
-                missing.append("Android Platform Tools (adb)")
-            if not scrcpy:
-                missing.append("scrcpy")
-            QMessageBox.information(
-                self, "Android phone control",
-                "Install " + " and ".join(missing) + " from their official sources, then restart JARVIS.\n\n"
-                "Connect the phone with USB, enable Developer options → USB debugging, and approve this PC "
-                "on the phone. The mirror lets you manually use phone apps, calls, messages, media, and "
-                "notifications. Drag-and-drop file transfer depends on the installed scrcpy version.\n\n"
-                "Android Platform Tools: https://developer.android.com/tools/releases/platform-tools\n"
-                "scrcpy: https://github.com/Genymobile/scrcpy")
-            return
-
-        try:
-            devices = dan_phone.list_android_devices(adb)
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            self.on_reply(f"Couldn't check for Android phones: {error}", "sad",
-                          "I couldn't check for an Android phone.")
-            return
-        ready = [device for device in devices if device["state"] == "device"]
-        if not ready:
-            if any(device["state"] == "unauthorized" for device in devices):
-                message = "Unlock your phone and approve the USB debugging prompt, then try again."
-            else:
-                message = ("Connect an Android phone by USB, enable Developer options → USB debugging, "
-                           "and approve this PC on the phone.")
-            QMessageBox.information(self, "Android phone not ready", message)
-            return
-
-        labels = [f"{device['model'] or 'Android phone'} — {device['serial']}" for device in ready]
-        selected, ok = QInputDialog.getItem(
-            self, "Choose Android phone", "Phone to mirror:", labels, 0, False)
-        if not ok or not selected:
-            return
-        device = ready[labels.index(selected)]
-        confirm = QMessageBox.question(
-            self, "Start phone mirror",
-            f"Open a live mirror of {device['model'] or 'this Android phone'} on this PC?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if confirm != QMessageBox.Yes:
-            return
-        try:
-            dan_phone.launch_android_mirror(device["serial"], adb=adb, scrcpy=scrcpy)
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            self.on_reply(f"Couldn't start Android phone control: {error}", "sad",
-                          "I couldn't start Android phone control.")
-            return
-        self.say_bubble("Android phone mirror started. Use the mirror to control it.", 6)
-
     def stop_call_audio_server(self):
         if self.call_audio_server is not None:
             self.call_audio_server.stop()
@@ -3710,13 +2983,8 @@ class Dog(QWidget):
         if mood == "sleep":
             self.set_state("sleep")
         else:
-            self.set_state({"dance": "dance", "sad": "idle", "think": "think", "idle": "idle"}.get(mood, "happy"), 3)
+            self.set_state({"sad": "idle", "think": "think", "idle": "idle"}.get(mood, "happy"), 3)
         self.last_active = time.time()
-
-    def set_voice(self, key):
-        CURRENT["voice"] = key
-        update_conf(voice=key)
-        self.on_reply("Voice updated. How do I sound?", "happy")
 
     def set_api_key(self):
         """Asks for the OpenRouter, Gemini and Tavily keys one by one. Empty = keep the current value."""
@@ -3840,18 +3108,6 @@ class Dog(QWidget):
         self.on_reply(f"Local AI is set to {model}. Install or start Ollama and pull that model to use it.",
                       "happy", "Local AI is configured.")
 
-    def setup_spotify(self):
-        self.reveal(90)
-        prev = load_conf().get("spotify_client_id", "")
-        cid, ok = QInputDialog.getText(
-            self, NAME,
-            "Spotify Client ID\n\n1. developer.spotify.com/dashboard -> Create app\n"
-            "2. Add Redirect URI:  http://127.0.0.1:8888/callback\n3. Paste the app's Client ID here:",
-            QLineEdit.Normal, prev)
-        if ok and cid.strip():
-            update_conf(spotify_client_id=cid.strip())
-            threading.Thread(target=self.brain.spotify_login, daemon=True).start()
-
     def start_voice(self):
         """Push-to-talk (menu / chat mic button)."""
         self.reveal(15)
@@ -3898,15 +3154,6 @@ class Dog(QWidget):
         self.project_builder.activateWindow()
         if auto_generate and request and not self.project_builder.is_building:
             QTimer.singleShot(0, self.project_builder._start_build)
-
-    def open_hologram(self):
-        if self.hologram_window is None:
-            self.hologram_window = HologramWindow(self)
-            if not self.hologram_window.saved_pos:
-                self._place_beside(self.hologram_window)
-        self.hologram_window.show()
-        self.hologram_window.raise_()
-        self.hologram_window.activateWindow()
 
     def open_chat_code(self, artifact):
         try:
@@ -4000,14 +3247,6 @@ class Dog(QWidget):
         if request and not self.workflow_builder.busy:
             QTimer.singleShot(0, self.workflow_builder._draft_workflow)
 
-    def show_todo(self):
-        if self.todo_win is None:
-            self.todo_win = TodoWindow()
-            if not self.todo_win.saved_pos:
-                self._place_beside(self.todo_win)
-        self.todo_win.reload()
-        self.todo_win.show(); self.todo_win.raise_(); self.todo_win.activateWindow()
-
     # --- screenshot, screen snip & file conversion (GUI thread) -------------
     def on_ui_action(self, what):
         if what == "install_requirements":
@@ -4028,8 +3267,6 @@ class Dog(QWidget):
             details = json.loads(what[len("project_builder:"):])
             self.open_project_builder(details.get("request", ""), details.get("kind", "website"),
                                       bool(details.get("generate", False)))
-        elif what == "hologram":
-            self.open_hologram()
         elif what == "project_preview":
             self.preview_latest_project()
         elif what == "project_code_latest":
@@ -4049,21 +3286,11 @@ class Dog(QWidget):
             self.confirm_computer_action(what[len("computer_action:"):])
         elif what == "gmail_setup":
             self.setup_gmail()
-        elif what == "todo_show":
-            self.show_todo()
-        elif what == "todo_refresh":
-            if self.todo_win is not None and self.todo_win.isVisible():
-                self.todo_win.reload()
         elif what == "chat":
             self.open_chat()
         elif what == "close_chat":
             if self.chat is not None:
                 self.chat.hide()
-        elif what == "close_todo":
-            if self.todo_win is not None:
-                self.todo_win.hide()
-        elif what == "spotify_setup":
-            self.setup_spotify()
         elif what == "listen":                       # Jarvis asked a question: listen for the answer (no wake word)
             delay = max(0.0, self.talk_until - time.time()) + 1.2
             QTimer.singleShot(int(delay * 1000), self.start_voice)
@@ -4092,9 +3319,6 @@ class Dog(QWidget):
 
     def on_email_confirmation(self, draft_id, recipient, subject, body):
         self._confirm_email_for_brain(self.brain, draft_id, recipient, subject, body)
-
-    def on_phone_email_confirmation(self, draft_id, recipient, subject, body):
-        self._confirm_email_for_brain(self.phone_brain, draft_id, recipient, subject, body)
 
     def _confirm_email_for_brain(self, brain, draft_id, recipient, subject, body):
         box = QMessageBox(self)
@@ -4283,41 +3507,8 @@ class Dog(QWidget):
         else:
             self.on_reply("I can only convert PDF and Word files.", "sad")
 
-    # --- timers ------------------------------------------------------------
-    def on_timer(self, op, secs, label):
-        if op == "add":
-            self.timers.append({"end": time.time() + secs, "label": label})
-            QTimer.singleShot(int(secs * 1000) + 80, self._check_timers)
-            extra = f" ({label})" if label else ""
-            self.on_reply(f"⏱ Timer set for {human_dur(secs)}{extra}", "happy", f"Timer set for {human_dur(secs)}.")
-        elif op == "list":
-            if not self.timers:
-                return self.on_reply("No timers running.", "happy", "No timers running.")
-            now = time.time()
-            lines = [f"{fmt_clock(max(0, tm['end'] - now))} left" + (f" ({tm['label']})" if tm["label"] else "")
-                     for tm in sorted(self.timers, key=lambda x: x["end"])]
-            first = max(0, int(min(tm["end"] for tm in self.timers) - now))
-            self.on_reply("⏱ " + "; ".join(lines), "happy",
-                          f"{human_dur(first)} left." if len(self.timers) == 1 else f"You have {len(self.timers)} timers.")
-        elif op == "cancel":
-            n = len(self.timers); self.timers.clear()
-            self.on_reply("Timers cancelled." if n else "No timers running.", "happy",
-                          "Timers cancelled." if n else "No timers running.")
-
-    def _check_timers(self):
-        now = time.time()
-        for tm in list(self.timers):
-            if tm["end"] <= now:
-                self.timers.remove(tm)
-                lab = tm["label"]
-                self.on_reply(f"⏰ Time's up!{' ' + lab if lab else ''}", "dance", f"Time's up.{' ' + lab if lab else ''}"[:80])
-                self.bubble_until = time.time() + 20
-                self.set_state("dance", 6)
-                threading.Thread(target=alarm, daemon=True).start()
-
     def tick(self):
         now = time.time()
-        self._tick_file_motion(time.monotonic())
         if self.state_until and now > self.state_until:
             self.state, self.state_until = "idle", 0
         if self.state == "idle" and now - self.last_active > 120:
@@ -4357,13 +3548,6 @@ class Dog(QWidget):
         m.addAction("🎤 Listen now", self.start_voice)
         m.addAction("🎚 Calibrate microphone", self.calibrate_voice)
         m.addAction("📦 Install approved Python package", self.install_approved_package)
-        m.addAction("📞 Set up Telegram calls", self.setup_telegram_calls)
-        m.addAction(self.telegram_auto_answer_action)
-        m.addAction("📲 Call Telegram contact", self.call_telegram_contact)
-        m.addAction("⏹ Hang up Telegram call", self.hang_up_telegram_call)
-        m.addAction("🔌 Disconnect Telegram calls", self.disconnect_telegram_calls)
-        m.addAction("🪞 Control Android phone", self.start_android_mirror)
-        m.addAction("✨ Experimental 3D hologram & hand control", self.open_hologram)
         wk = m.addAction("👂 Wake word: Hey Jarvis"); wk.setCheckable(True); wk.setChecked(self.voice.wake_active)
         wk.triggered.connect(lambda c=False: self.voice.set_wake(bool(c)))
         ah = m.addAction("🙈 Hide when idle"); ah.setCheckable(True); ah.setChecked(self.auto_hide)
@@ -4375,26 +3559,14 @@ class Dog(QWidget):
         m.addSeparator()
         m.addAction("✂️ Snip screen & ask a doubt", lambda: self.begin_capture("snip"))
         m.addAction("🖥 Share full screen & ask", lambda: self.begin_capture("full"))
-        m.addAction("📝 To-do list", self.show_todo)
-        tm = style_menu(m.addMenu("⏱ Timer"))
-        for mins in (5, 10, 25, 45):
-            tm.addAction(f"{mins} minutes", lambda mins=mins: self.on_timer("add", mins * 60, ""))
-        tm.addAction("Show timers", lambda: self.on_timer("list", 0, ""))
-        tm.addAction("Cancel all timers", lambda: self.on_timer("cancel", 0, ""))
         cm = style_menu(m.addMenu("❌ Close a window"))
         cm.aboutToShow.connect(lambda cm=cm: self._fill_close_menu(cm))
         m.addSeparator()
         m.addAction("📸 Screenshot", self.do_screenshot)
         m.addAction("📄 Convert PDF/Word → .md", self.pick_files)
-        vm = style_menu(m.addMenu("🔊 Voice"))
-        for k in VOICES:
-            a = vm.addAction(k); a.setCheckable(True); a.setChecked(k == CURRENT["voice"])
-            a.triggered.connect(lambda _=False, k=k: self.set_voice(k))
-        vm.addSeparator()
-        mute = vm.addAction("Mute Jarvis's voice"); mute.setCheckable(True); mute.setChecked(MUTED["v"])
+        mute = m.addAction("Mute DAN's voice"); mute.setCheckable(True); mute.setChecked(MUTED["v"])
         mute.triggered.connect(lambda c=False: (MUTED.update(v=bool(c)), update_conf(muted=bool(c))))
         m.addAction("✉️ Set up Gmail", self.setup_gmail)
-        m.addAction("🎵 Set up Spotify", self.setup_spotify)
         m.addAction("🔑 Set API keys (OpenRouter / Gemini / Tavily)", self.set_api_key)
         m.addAction("🦙 Set up local AI (Ollama)", self.setup_local_ai)
         learning_action = m.addAction("📚 Opt in to learning examples")
@@ -4438,16 +3610,10 @@ class Dog(QWidget):
             rect = QRectF(cx - size.width() / 2, cy - size.height() / 2,
                           size.width(), size.height())
             p.drawPixmap(rect, self.core, QRectF(self.core.rect()))
-        if self.file_motion is not None:
-            p.setPen(QColor(95, 227, 240, 230))
-            p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-            p.drawText(QRect(8, self.WIN_H - 28, self.WIN_W - 16, 20), Qt.AlignCenter,
-                       self.file_action_label)
         if self.progress is not None:
             self.draw_progress(p)
         else:
             self.draw_bubble(p)
-        self.draw_timers(p)
 
     def _bubble_shape(self, p, b):
         """Soft rounded speech bubble with two little 'thought' dots leading down to the orb."""
@@ -4485,14 +3651,3 @@ class Dog(QWidget):
         self._bubble_shape(p, b)
         p.setPen(QColor(TEXT))
         p.drawText(b.adjusted(10, 4, -10, -4), Qt.AlignCenter | Qt.TextWordWrap, text)
-
-    def draw_timers(self, p):
-        if not self.timers:
-            return
-        nxt = min(self.timers, key=lambda x: x["end"])
-        txt = f"⏱ {fmt_clock(max(0, nxt['end'] - time.time()))}" + (f"  +{len(self.timers) - 1}" if len(self.timers) > 1 else "")
-        font = QFont("Segoe UI", 9, QFont.Bold); p.setFont(font)
-        w = QFontMetrics(font).horizontalAdvance(txt) + 24
-        r = QRectF((self.WIN_W - w) / 2, self.WIN_H - 28, w, 24)
-        p.setPen(QPen(QColor(255, 255, 255, 46), 1)); p.setBrush(QColor(17, 20, 29, 238)); p.drawRoundedRect(r, 12, 12)
-        p.setPen(QColor(TEXT)); p.drawText(r, Qt.AlignCenter, txt)
