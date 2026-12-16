@@ -7,7 +7,7 @@ This guide reflects the features wired into the current Jarvis code. Spoken phra
 Right-click the Jarvis orb or tray icon to open the menu. Main menu actions include:
 
 - **Open chat** — open the chat panel.
-- **Listen now** — push-to-talk; also available from the chat microphone button. The configured wake word can start listening hands-free.
+- **Listen now** — push-to-talk; also available from the chat microphone button. Say **“Hey DAN”** to start hands-free listening; **“Hey Jarvis”** remains a command prefix when using push-to-talk.
 - **Build a program or website** — open the project builder.
 - **Edit a code file** — open the coding assistant.
 - **Create a workflow** — open the native workflow editor.
@@ -172,7 +172,7 @@ Set up from the menu: **Set up Gmail**. Select a Google OAuth Desktop client JSO
 - Choose **Set up local AI (Ollama)** to make a local model the first provider, with configured cloud providers as fallback. Install Ollama separately, then run `ollama pull qwen2.5-coder:3b` (default). The local API is restricted to localhost; web searches and image requests skip this text-only model. Clear the model name in setup to disable local AI.
 - Local model choice depends on hardware. `qwen2.5-coder:1.5b` is smaller and quicker; `qwen2.5-coder:3b` is a compact coding balance; `qwen2.5-coder:7b` uses more memory and may produce stronger code. The downloaded model sizes are about 986 MB, 1.9 GB, and 4.7 GB respectively.
 - **Learning examples:** enable **Opt in to learning examples** from the tray/orb menu to store chat pairs locally as unapproved drafts. Correct recognized speech with **Correct voice transcript** on a user message; speech corrections are stored separately. Use **Review / export learning examples** to approve, edit, delete, and export approved chat pairs to JSONL. Voice corrections are not included in the chat fine-tuning export. Capture is off by default; the JSONL file contains user content, so review it before sharing with a training service. This collects examples only; it does not automatically train or modify the model.
-- Voice controls: **Listen now**, **Calibrate microphone**, **Wake word: Hey Jarvis**, **Mute Jarvis’s voice**, and voice selection are in the orb/tray menu or chat panel.
+- Voice controls: **Listen now**, **Calibrate microphone**, **Wake word: Hey DAN**, **Mute Jarvis’s voice**, and voice selection are in the orb/tray menu or chat panel.
 - Other menu actions include changing the avatar, hiding Jarvis when idle, opening timers, and quitting Jarvis.
 
 ## Limits and where actions live
