@@ -12,7 +12,6 @@ Right-click the Jarvis orb or tray icon to open the menu. Main menu actions incl
 - **Edit a code file** — open the coding assistant.
 - **Create a workflow** — open the native workflow editor.
 - **Agent Studio** — create, edit, enable, disable, and try specialist agents.
-- **Experimental 3D hologram & hand control** — import a local OBJ model and optionally steer its wireframe with a webcam.
 - **To-do list**, **Screenshot**, **Convert PDF/Word → .md**, and the setup actions described below.
 - **Type a command** — enter any of the voice/text commands below without speaking.
 
@@ -104,12 +103,6 @@ Workflows run locally in Jarvis and do not require an n8n account or n8n API. Th
 | Convert documents to Markdown | “Convert resume from Downloads” / “Convert the latest PDF” / “Convert the last 4 Word files” | Converts PDF and DOCX files to `.md`. The menu action lets you pick files. |
 
 ## Screen and computer controls
-
-### Experimental hologram and hand control
-
-- Open **Experimental 3D hologram & hand control** from the tray/orb menu, or say **“Open hologram”** / **“Jarvis, import a 3D model.”** Import a local `.obj` file.
-- To use gestures, install the approved optional packages **opencv-python** and **mediapipe**, then press **Start webcam session** and confirm the camera prompt. The webcam remains off until confirmed; frames are processed locally, are not saved, and are not sent to an AI provider. Close the hologram window or press **Stop webcam session** to stop capture.
-- Move one hand to steer rotation and depth; pinch to zoom. Hold both hands open to pause control (neutral). This is experimental and currently supports local OBJ wireframe preview only, not GLB/GLTF or a physical holographic display.
 
 - **Ask about the screen:** “Look at my screen and describe the error” / “Read the screen” / “Count the windows on my screen.” The screenshot is sent to the configured AI provider for that request.
 - **Take a screenshot:** “Take a screenshot” / “Capture screen”, or choose **Screenshot** from the menu.

@@ -57,12 +57,11 @@ Use this file to continue work in another AI session. It summarizes the user's g
 - **Review / export learning examples** lets the user approve, edit, or delete examples and export approved chat pairs to JSONL. Voice corrections are excluded from chat fine-tuning JSONL.
 - This is data collection/export only, not automatic fine-tuning. Review and redact exported data before uploading to any training provider.
 
-### Experimental hologram and hand control
+### Hologram removal
 
-- `dan_hologram.py` parses bounded local OBJ geometry and performs optional local webcam hand tracking using OpenCV + MediaPipe.
-- `dan_ui.py` provides the experimental panel, wireframe viewer, import, explicit camera consent, on-camera status, and stop control. Voice/menu entry: “Open hologram” or “Import a 3D model”.
-- Optional `opencv-python` and `mediapipe` packages were added to the approved package installer. Camera stays off until the explicit session prompt is accepted; frames are not saved or uploaded.
-- Current support is OBJ wireframe preview; no GLB/GLTF support and no physical holographic display.
+- The experimental OBJ hologram and webcam hand controls were removed from `dan_ui.py` and `dan_core.py`; `dan_hologram.py` was deleted.
+- The hologram menu and voice routes are gone. Its exclusive optional packages, `opencv-python` and `mediapipe`, were removed from the approved package installer. `numpy` remains for voice and Telegram features.
+- The separate Android phone mirror, screenshot, and screen-control features remain.
 
 ### Other recent code/features
 
@@ -79,7 +78,7 @@ Use this file to continue work in another AI session. It summarizes the user's g
 - Editing files remains review-first; workflow save/enable and risky desktop actions use existing confirmations.
 - Local Ollama setup configures the provider but requires the user to install Ollama and pull a model.
 - Local-first mode may send a request to configured cloud providers if Ollama fails. Tell the user this if discussing privacy/fallback behavior.
-- Do not claim tests passed. Recent turns used source review and `git diff --check`; tests were not run.
+- Windows smoke verification for hologram removal (2026-12-14): Python 3.14.0. Main-module imports and `py_compile` passed. The `dan.py` entry point was launched with a disposable-profile Python wrapper (voice muted, wake word disabled, network access stubbed), and the Jarvis window appeared. Qt key events submitted the sanitized local command “What time is it?” and received a local reply. Computer Use could not bind the Python-launched window for live menu inspection; source search confirmed hologram controls and routes are absent. A full test suite was not run.
 
 ## Useful commands for the user
 

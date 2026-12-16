@@ -2165,11 +2165,6 @@ class Brain(QObject):
             self.ui_action.emit("agent_manager")
             return say("Opening Jarvis Agent Studio. You can enable, edit, and create specialist agents.")
 
-        if re.search(r"\b(?:open|start|launch)\b.*\b(?:hologram|hand control|gesture control)\b", t) or re.search(
-                r"\b(?:import|load)\b.*\b(?:3d|obj)\s+model\b", t):
-            self.ui_action.emit("hologram")
-            return say("Opening the experimental hologram viewer. Webcam stays off until you start a session.")
-
         if re.fullmatch(r"(?:install|add)\s+(?:all\s+)?(?:the\s+)?(?:requirements|reqs|req packages|requirements packages)(?:\.txt)?", t):
             self.ui_action.emit("install_requirements")
             return say("Choose the requirements.txt file. I’ll show you its packages and ask before installing them.")
