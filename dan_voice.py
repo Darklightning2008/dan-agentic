@@ -1,6 +1,6 @@
 """Speech recognition, voice capture, and text-to-speech."""
 
-import asyncio, ctypes, json, math, os, re, tempfile, threading, time, traceback
+import asyncio, ctypes, json, math, os, re, tempfile, threading, time
 import ctypes.wintypes
 from collections import deque
 
@@ -45,7 +45,7 @@ SR = 16000
 DEFAULT_WHISPER_MODEL = "tiny.en"
 
 class CopilotKeyListener:
-    """Register the Windows Copilot/launch-app key while Jarvis is running."""
+    """Register the Windows Copilot/launch-app key while DAN is running."""
     VK_LAUNCH_APP2 = 0xB7
     MOD_NOREPEAT = 0x4000
     WM_HOTKEY = 0x0312
@@ -83,7 +83,7 @@ class CopilotKeyListener:
                         f"{error}; another app or Windows may own this key.")
             return
 
-        self.status("Copilot key ready. Press it to speak to Jarvis.")
+        self.status("Copilot key ready. Press it to speak to DAN.")
         try:
             while True:
                 result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
@@ -99,7 +99,7 @@ class CopilotKeyListener:
             user32.UnregisterHotKey(None, self.HOTKEY_ID)
 
 
-WAKE_RE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay)\s+)?(?:jarvis|jarvas|jarvice|jarviss|jarves|javis|jervis|travis|service)\b"
+WAKE_RE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay)\s+)?(?:dan|jarvis|jarvas|jarvice|jarviss|jarves|javis|jervis|travis|service)\b"
                      r"(?:'s)?[\s,.:;!?-]*", re.I)
 
 _BAND_CACHE = {}
@@ -191,7 +191,7 @@ class Voice(QObject):
         self._trigger = threading.Event()   # push-to-talk
         self._kick = threading.Event()
         self._cal = threading.Event()
-        self.suppress_until = 0.0           # ignore the wake word while Jarvis is speaking
+        self.suppress_until = 0.0           # ignore the wake word while DAN is speaking
         self._cool = 0.0
         self.oww = None
         self.wake_active = bool(cf.get("wake_word", True))
@@ -325,13 +325,13 @@ class Voice(QObject):
         segments, _ = model.transcribe(
             audio, language=lang, beam_size=1, temperature=0.0,
             compression_ratio_threshold=2.0, log_prob_threshold=-0.8, no_speech_threshold=0.5,
-            hotwords="Jarvis, YouTube, Spotify, Chrome",
+            hotwords="DAN, Jarvis, Chrome",
             vad_filter=True,
             vad_parameters=dict(threshold=0.5, min_silence_duration_ms=450, speech_pad_ms=250),
             condition_on_previous_text=False,
             without_timestamps=True,
-            initial_prompt=("Jarvis. Common commands: open YouTube, open Chrome, open downloads, create or delete a "
-                            "file or folder, set a timer, skip or loop a song on Spotify, search the web."))
+            initial_prompt=("DAN. Common commands: open Chrome, open downloads, create or delete a "
+                            "file or folder, search the web."))
         results = list(segments)
         text = " ".join(segment.text.strip() for segment in results).strip()
         if not text:
@@ -466,7 +466,7 @@ class Voice(QObject):
         self.status.emit("Calibrating: stay quiet for 2 seconds...")
         quiet = [band_db(stream.read(self.BLOCK)[0].reshape(-1)) for _ in range(25)]
         floor = float(np.percentile(quiet, 60))
-        self.status.emit("Now speak normally for 4 seconds: say, 'Hey Jarvis, what is the time'.")
+        self.status.emit("Now speak normally for 4 seconds: say, 'DAN, what is the time'.")
         speech = [band_db(stream.read(self.BLOCK)[0].reshape(-1)) for _ in range(50)]
         snr = float(np.percentile(speech, 90)) - floor
         self.floor_db = floor
@@ -579,7 +579,6 @@ class Voice(QObject):
 
     def _deliver(self, text, by_wake):
         text = re.sub(r"\s+", " ", text).strip()
-        text = re.sub(r"\byou[\s-]+tube\b", "YouTube", text, flags=re.I)
         text = re.sub(
             r"^(?:i am|i'm)\s+(?:go(?:ing|in)|gonna)\s+to\s+(open|launch|go to)\b",
             r"\1", text, flags=re.I)
@@ -660,19 +659,6 @@ def ping():
     except Exception:
         pass
 
-def alarm():
-    """Timer-finished chime (runs in a thread)."""
-    try:
-        if sd:
-            _tones([(988, 0.18, 0.08), (1318, 0.28, 0.25)] * 3, 0.3)
-            sd.wait()
-        elif SYSTEM == "Windows":
-            import winsound
-            for _ in range(3):
-                winsound.Beep(988, 200); winsound.Beep(1318, 300)
-    except Exception:
-        pass
-
 def play_mp3(path):
     mci = ctypes.windll.winmm.mciSendStringW
     mci('close jarvis', None, 0, 0)
@@ -702,7 +688,7 @@ def speak(text):
                 except Exception:
                     if not _edge_warned:
                         _edge_warned = True
-                        print("[Jarvis] edge-tts failed, using the robotic fallback voice:")
+                        print("[DAN] edge-tts failed, using the robotic fallback voice:")
                         traceback.print_exc()
             if pyttsx3:
                 try:

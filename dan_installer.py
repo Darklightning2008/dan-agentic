@@ -1,4 +1,4 @@
-"""Install approved optional packages into the Python environment running Jarvis."""
+"""Install approved optional packages into the Python environment running DAN."""
 
 import subprocess
 import sys
@@ -11,11 +11,8 @@ APPROVED_PACKAGES = (
     "edge-tts",
     "faster-whisper",
     "mammoth",
-    "mediapipe",
     "numpy",
-    "opencv-python",
     "pyautogui",
-    "py-tgcalls[telethon]",
     "pypdf",
     "python-docx",
     "sounddevice",

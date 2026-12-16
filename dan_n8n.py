@@ -1,6 +1,6 @@
 """Small client for a user's self-hosted or hosted n8n instance.
 
-Jarvis stores only the connection details here; n8n remains responsible for its
+DAN stores only the connection details here; n8n remains responsible for its
 workflow canvas, integrations, credentials, triggers, and execution engine.
 """
 
@@ -122,7 +122,7 @@ def get_execution(execution_id):
 
 
 def retry_execution(execution_id, load_workflow=True):
-    """Retry a previously failed execution after the user confirms in Jarvis."""
+    """Retry a previously failed execution after the user confirms in DAN."""
     execution_id = _safe_resource_id(execution_id, "execution")
     result = _api("POST", "/executions/" + execution_id + "/retry",
                   body={"loadWorkflow": bool(load_workflow)}, timeout=30)
@@ -160,7 +160,7 @@ _WORKFLOW_PROMPT = (
 def validate_workflow_draft(workflow):
     """Validate and strip an AI-produced workflow to the fields accepted for draft creation."""
     if not isinstance(workflow, dict):
-        raise ValueError("Jarvis returned an invalid workflow object.")
+        raise ValueError("DAN returned an invalid workflow object.")
     name = workflow.get("name")
     nodes = workflow.get("nodes")
     connections = workflow.get("connections")
@@ -225,7 +225,7 @@ def validate_workflow_draft(workflow):
 
 
 def draft_workflow(request):
-    """Use Jarvis's configured model to create a validated, inactive n8n workflow draft."""
+    """Use DAN's configured model to create a validated, inactive n8n workflow draft."""
     request = request.strip()
     if not request or len(request) > 5000:
         raise ValueError("Describe the workflow in up to 5,000 characters.")
@@ -242,7 +242,7 @@ def draft_workflow(request):
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as error:
-        raise ValueError("Jarvis returned invalid n8n data. Try a more specific request.") from error
+        raise ValueError("DAN returned invalid n8n data. Try a more specific request.") from error
     return validate_workflow_draft(parsed)
 
 
