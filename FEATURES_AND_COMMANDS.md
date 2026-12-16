@@ -7,7 +7,7 @@ This guide reflects the features wired into DAN. Spoken phrases are examples of 
 Right-click the DAN orb or tray icon to open the menu. Main menu actions include:
 
 - **Open chat** — open the chat panel.
-- **Listen now** — push-to-talk; also available from the chat microphone button. The configured wake word can start listening hands-free.
+- **Listen now** — push-to-talk; also available from the chat microphone button. Say **“Hey DAN”** to start hands-free listening; **“Hey Jarvis”** remains a command prefix when using push-to-talk.
 - **Build a program or website** — open the project builder.
 - **Edit a code file** — open the coding assistant.
 - **Create a workflow** — open the native workflow editor.

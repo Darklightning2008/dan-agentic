@@ -1,6 +1,6 @@
 """Speech recognition, voice capture, and text-to-speech."""
 
-import asyncio, ctypes, json, math, os, re, tempfile, threading, time, traceback
+import asyncio, ctypes, json, math, os, re, tempfile, threading, time
 import ctypes.wintypes
 from collections import deque
 
@@ -388,34 +388,23 @@ class Voice(QObject):
         if not self.wake_active:
             return
         try:
-            import openwakeword
-            import openwakeword.utils as owu
             from openwakeword.model import Model
-        except Exception:
-            return self.status.emit("Install openwakeword to enable wake-word detection (Python 3.12 is safest).")
+        except Exception as e:
+            self.oww = None
+            return self.status.emit(
+                f"Hey DAN wake-word detection is unavailable: OpenWakeWord could not be imported ({e}). "
+                "Push-to-talk remains available.")
 
-        def make():
-            for nm in ("hey_jarvis", "hey jarvis"):
-                try:
-                    return Model(wakeword_models=[nm], inference_framework="onnx")
-                except Exception:
-                    pass
-            return None
-        m = make()
-        if m is None:
-            try:
-                self.status.emit("Downloading the wake-word model (one time)...")
-                try:
-                    owu.download_models(["hey_jarvis"])
-                except TypeError:
-                    owu.download_models()
-                m = make()
-            except Exception:
-                traceback.print_exc()
-        if m is None:
-            return self.status.emit("Couldn't load the wake-word model (see the terminal). Use the mic button.")
+        model_path = os.path.join(HERE, "hey_DAN.onnx")
+        try:
+            m = Model(wakeword_models=[model_path], inference_framework="onnx")
+        except Exception as e:
+            self.oww = None
+            return self.status.emit(
+                f"Couldn't load the Hey DAN wake-word model at {model_path}: {e}. "
+                "Push-to-talk remains available.")
         self.oww = m
-        self.status.emit("Wake-word detection is ready.")
+        self.status.emit("Hey DAN wake-word detection is ready.")
         self._kick.set()
 
     # -- main loop --------------------------------------------------------------
