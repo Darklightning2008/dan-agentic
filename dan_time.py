@@ -1,4 +1,4 @@
-"""Local clock and calendar helpers for Jarvis."""
+"""Local clock and calendar helpers for DAN."""
 
 import datetime
 

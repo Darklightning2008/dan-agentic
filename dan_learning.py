@@ -1,4 +1,4 @@
-"""Opt-in local collection of reviewed Jarvis learning examples."""
+"""Opt-in local collection of reviewed DAN learning examples."""
 import json
 import os
 import tempfile

@@ -62,7 +62,7 @@ def _transcribe_local(audio_path):
         raise RuntimeError("The offline speech model is still loading. Try the summary again later.")
     model = Voice.whisper
     if not model:
-        raise RuntimeError("The offline Whisper model is unavailable. Install faster-whisper from Jarvis's approved package list.")
+        raise RuntimeError("The offline Whisper model is unavailable. Install faster-whisper from DAN's approved package list.")
 
     language = load_conf().get("whisper_lang", "en")
     language = None if language in ("", "auto", None) else language
@@ -103,7 +103,7 @@ class CallAudioServer:
         token = secrets.token_urlsafe(32)
         update_conf(whatsapp_call_token=token)
         if load_conf().get("whatsapp_call_token") != token:
-            raise OSError("Jarvis couldn't save the WhatsApp extension pairing token.")
+            raise OSError("DAN couldn't save the WhatsApp extension pairing token.")
         return token
 
     @property
@@ -206,7 +206,7 @@ class CallAudioServer:
                 update_conf(whatsapp_call_port=server.server_address[1])
                 if load_conf().get("whatsapp_call_port") != server.server_address[1]:
                     server.server_close()
-                    raise OSError("Jarvis couldn't save the local call bridge port.")
+                    raise OSError("DAN couldn't save the local call bridge port.")
             self.server = server
             self.thread = threading.Thread(target=server.serve_forever,
                                            name="jarvis-call-bridge", daemon=True)

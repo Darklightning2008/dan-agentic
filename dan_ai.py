@@ -125,7 +125,7 @@ def _openrouter(cfg, messages, system, max_tokens, tier, img, web):
         msgs.append({"role": m["role"], "content": c})
     d = _post("https://openrouter.ai/api/v1/chat/completions",
               {"Authorization": "Bearer " + cfg["openrouter_key"],
-               "HTTP-Referer": "https://localhost/jarvis", "X-Title": "Jarvis Desktop"},
+               "HTTP-Referer": "https://localhost/dan", "X-Title": "DAN Desktop"},
               {"model": model, "messages": msgs, "max_tokens": max_tokens})
     if "error" in d:
         raise RuntimeError(str(d["error"])[:300])
@@ -157,7 +157,7 @@ def _ollama_base(cfg):
     base = str(cfg.get("ollama_url") or "http://localhost:11434").rstrip("/")
     parsed = urlparse(base)
     if parsed.scheme != "http" or parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
-        raise ValueError("For privacy, Jarvis only sends local-model requests to Ollama on this computer.")
+        raise ValueError("For privacy, DAN only sends local-model requests to Ollama on this computer.")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("The Ollama address must be a simple local URL, such as http://localhost:11434.")
     return base
@@ -226,7 +226,7 @@ def ai_complete(cfg, messages, system, max_tokens=400, tier="fast", img_b64=None
 def wiki_answer(topic):
     """Free fallback when there is no API key: short Wikipedia summary. Returns text or None."""
     topic = re.sub(r"^(?:what is|what are|what's|explain|define|why|how|tell me about|research)\s+", "", topic.strip(), flags=re.I)
-    hdr = {"User-Agent": "JarvisDesktop/1.0"}
+    hdr = {"User-Agent": "DANDesktop/1.0"}
     try:
         u = ("https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=1&srsearch="
              + quote(topic))

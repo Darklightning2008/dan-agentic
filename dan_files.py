@@ -142,7 +142,7 @@ def _read_text_file(path):
     with open(path, "rb") as source:
         content = source.read(MAX_FILE_BYTES + 1)
     if len(content) > MAX_FILE_BYTES:
-        raise ValueError("The file is larger than Jarvis's 30 MB reading limit.")
+        raise ValueError("The file is larger than DAN's 30 MB reading limit.")
     if b"\x00" in content[:4096]:
         raise ValueError("This doesn't look like a readable text file.")
     for encoding in ("utf-8-sig", "utf-16", "cp1252"):
@@ -152,7 +152,7 @@ def _read_text_file(path):
         except UnicodeDecodeError:
             continue
     else:
-        raise ValueError("Jarvis couldn't decode this text file.")
+        raise ValueError("DAN couldn't decode this text file.")
     if os.path.splitext(path)[1].casefold() == ".rtf":
         text = re.sub(r"\\'[0-9a-fA-F]{2}|\\[a-zA-Z]+-?\d* ?|[{}]", " ", text)
     return _cap_text(text)
@@ -163,14 +163,14 @@ def _open_office_archive(path):
     total_size = sum(info.file_size for info in archive.infolist())
     if total_size > MAX_ARCHIVE_BYTES:
         archive.close()
-        raise ValueError("The document expands beyond Jarvis's safe 40 MB reading limit.")
+        raise ValueError("The document expands beyond DAN's safe 40 MB reading limit.")
     return archive
 
 
 def _xml_root(archive, member):
     info = archive.getinfo(member)
     if info.file_size > MAX_ARCHIVE_BYTES:
-        raise ValueError("A document section is larger than Jarvis's safe reading limit.")
+        raise ValueError("A document section is larger than DAN's safe reading limit.")
     with archive.open(info) as source:
         data = source.read(MAX_ARCHIVE_BYTES + 1)
     return ElementTree.fromstring(data)
@@ -260,7 +260,7 @@ def _extract_pdf(path):
     except ImportError as error:
         raise RuntimeError("PDF reading needs pypdf. Install it with: pip install pypdf") from error
     if os.path.getsize(path) > MAX_FILE_BYTES:
-        raise ValueError("The file is larger than Jarvis's 30 MB reading limit.")
+        raise ValueError("The file is larger than DAN's 30 MB reading limit.")
     reader = PdfReader(path)
     if reader.is_encrypted:
         raise ValueError("This PDF is password-protected and can't be read.")
@@ -292,7 +292,7 @@ def extract_file_text(path):
     if extension in SUPPORTED_TEXT:
         return _read_text_file(path)
     raise ValueError(
-        "That file type isn't supported. Jarvis can summarize PDF, Word, spreadsheet, presentation, "
+        "That file type isn't supported. DAN can summarize PDF, Word, spreadsheet, presentation, "
         "OpenDocument, text/code, CSV/JSON, and common image files."
     )
 
@@ -303,20 +303,20 @@ def image_to_base64(path):
     from PySide6.QtGui import QImageReader
 
     if os.path.getsize(path) > MAX_FILE_BYTES:
-        raise ValueError("The image is larger than Jarvis's 30 MB reading limit.")
+        raise ValueError("The image is larger than DAN's 30 MB reading limit.")
     reader = QImageReader(path)
     size = reader.size()
     if size.isValid() and size.width() * size.height() > MAX_IMAGE_PIXELS:
         raise ValueError("This image is too large to process safely.")
     image = reader.read()
     if image.isNull():
-        raise ValueError("Jarvis couldn't decode this image.")
+        raise ValueError("DAN couldn't decode this image.")
     if max(image.width(), image.height()) > 1568:
         image = image.scaled(1568, 1568, Qt.KeepAspectRatio, Qt.SmoothTransformation)
     output = QByteArray()
     buffer = QBuffer(output)
     if not buffer.open(QIODevice.WriteOnly) or not image.save(buffer, "PNG"):
         buffer.close()
-        raise RuntimeError("Jarvis couldn't encode this image for analysis.")
+        raise RuntimeError("DAN couldn't encode this image for analysis.")
     buffer.close()
     return base64.b64encode(bytes(output)).decode("ascii")

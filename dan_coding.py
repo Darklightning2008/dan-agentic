@@ -1,4 +1,4 @@
-"""Review-first source edits and reference-only coding skills for Jarvis."""
+"""Review-first source edits and reference-only coding skills for DAN."""
 
 import difflib
 import hashlib
@@ -52,7 +52,7 @@ LANGUAGES = {
 }
 
 SYSTEM_PROMPT = (
-    "You are Jarvis's careful coding assistant. The user asks for changes to one existing file. "
+    "You are DAN's careful coding assistant. The user asks for changes to one existing file. "
     "Preserve its language, conventions, and unrelated behavior. Return only a JSON object with exactly "
     '{"summary":"short explanation","content":"complete replacement file text"}. '
     "Do not use Markdown fences. Do not add secrets, run or install software, or claim you tested the code. "
@@ -62,7 +62,7 @@ SYSTEM_PROMPT = (
 )
 
 PATCH_SYSTEM_PROMPT = (
-    "You are Jarvis's careful coding assistant editing one large existing source file. Preserve its language, "
+    "You are DAN's careful coding assistant editing one large existing source file. Preserve its language, "
     "conventions, and unrelated behavior. Return only one JSON object with exactly these fields: "
     '{"summary":"short explanation","edits":[{"find":"exact existing text","replace":"replacement text"}]}. '
     "Each find value must be a short, exact, unique snippet from the source, including enough context to match once. "
@@ -179,7 +179,7 @@ def _github_repo_parts(url):
 
 def _download(url, limit, accept="application/octet-stream"):
     request = urllib.request.Request(url, headers={
-        "User-Agent": "Jarvis-Desktop/1.0", "Accept": accept,
+        "User-Agent": "DAN-Desktop/1.0", "Accept": accept,
     })
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
@@ -191,7 +191,7 @@ def _download(url, limit, accept="application/octet-stream"):
     except urllib.error.URLError as error:
         raise RuntimeError(f"Couldn't reach GitHub: {error.reason}") from error
     if len(raw) > limit:
-        raise ValueError("The repository download exceeds Jarvis's size limit.")
+        raise ValueError("The repository download exceeds DAN's size limit.")
     return raw
 
 
@@ -230,7 +230,7 @@ def install_skill_from_github(url, skills_dir=None, progress=None):
                     continue
                 total_unpacked += entry.file_size
                 if total_unpacked > MAX_REPO_UNPACKED_BYTES:
-                    raise ValueError("The repository expands beyond Jarvis's 25 MB limit.")
+                    raise ValueError("The repository expands beyond DAN's 25 MB limit.")
                 relative = path[len(root_prefix):] if path.startswith(root_prefix) else path
                 if relative == "SKILL.md" or relative.endswith("/SKILL.md"):
                     if not subpath or relative.rsplit("/", 1)[0] == subpath:
@@ -238,7 +238,7 @@ def install_skill_from_github(url, skills_dir=None, progress=None):
             if not skill_paths:
                 raise ValueError("No SKILL.md was found at that path. Link directly to a skill folder.")
             if len(skill_paths) > MAX_REPO_SKILLS:
-                raise ValueError(f"This repository has more than Jarvis's {MAX_REPO_SKILLS}-skill install limit.")
+                raise ValueError(f"This repository has more than DAN's {MAX_REPO_SKILLS}-skill install limit.")
 
             report(f"Preparing {len(skill_paths)} skill(s)…")
             staged_skills = []
@@ -265,7 +265,7 @@ def install_skill_from_github(url, skills_dir=None, progress=None):
                     if extracted > MAX_SKILL_FILE_BYTES:
                         raise ValueError(f"Skill '{skill_path}' exceeds the 2 MB per-skill limit.")
                     if extracted_total > MAX_REPO_UNPACKED_BYTES:
-                        raise ValueError("The selected skills expand beyond Jarvis's 25 MB total limit.")
+                        raise ValueError("The selected skills expand beyond DAN's 25 MB total limit.")
                     output = os.path.join(skill_staging, *parts)
                     os.makedirs(os.path.dirname(output), exist_ok=True)
                     with archive.open(entry) as source, open(output, "wb") as target:
@@ -330,7 +330,7 @@ def _decode_source(raw, path):
             encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
             return raw.decode(encoding), encoding
         except (SyntaxError, UnicodeError) as error:
-            raise ValueError("Jarvis couldn't decode this Python file using its declared source encoding.") from error
+            raise ValueError("DAN couldn't decode this Python file using its declared source encoding.") from error
     encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else (
         "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8")
     try:
@@ -398,14 +398,14 @@ def generate_edit(path, request, skill_ids=(), context_dir=None, agent_id="codin
         raise ValueError("Choose an existing file first.")
     language = language_for_path(path)
     if language == "Unknown text format":
-        raise ValueError("Jarvis doesn't recognize this file extension as a supported coding language or text format.")
+        raise ValueError("DAN doesn't recognize this file extension as a supported coding language or text format.")
     with open(path, "rb") as source:
         original_bytes = source.read(MAX_SOURCE_CHARS * 4 + 1)
     if len(original_bytes) > MAX_SOURCE_CHARS * 4:
-        raise ValueError("The selected file is larger than Jarvis's 200,000-character edit limit.")
+        raise ValueError("The selected file is larger than DAN's 200,000-character edit limit.")
     original_text, encoding = _decode_source(original_bytes, path)
     if len(original_text) > MAX_SOURCE_CHARS:
-        raise ValueError("The selected file is larger than Jarvis's 200,000-character edit limit.")
+        raise ValueError("The selected file is larger than DAN's 200,000-character edit limit.")
     from dan_ai import ai_complete, llm_cfg
 
     config = llm_cfg()
@@ -442,38 +442,38 @@ def generate_edit(path, request, skill_ids=(), context_dir=None, agent_id="codin
     try:
         result = json.loads(text)
     except json.JSONDecodeError as error:
-        raise ValueError("Jarvis returned an invalid edit. Try a smaller or more specific change.") from error
+        raise ValueError("DAN returned an invalid edit. Try a smaller or more specific change.") from error
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
-        raise ValueError("Jarvis's edit must include a short summary.")
+        raise ValueError("DAN's edit must include a short summary.")
     if patch_mode:
         operations = result.get("edits")
         if (not isinstance(operations, list) or len(operations) > MAX_PATCH_OPERATIONS
                 or any(not isinstance(item, dict) for item in operations)):
-            raise ValueError("Jarvis returned an invalid large-file edit. Try a more focused request.")
+            raise ValueError("DAN returned an invalid large-file edit. Try a more focused request.")
         edited_text = original_text
         patch_diffs = []
         for operation in operations:
             find_text, replace_text = operation.get("find"), operation.get("replace")
             if (not isinstance(find_text, str) or not find_text or len(find_text) > 8_000
                     or not isinstance(replace_text, str) or len(replace_text) > 20_000):
-                raise ValueError("Jarvis returned an invalid text replacement for the large file.")
+                raise ValueError("DAN returned an invalid text replacement for the large file.")
             if edited_text.count(find_text) != 1:
-                raise ValueError("Jarvis's large-file edit didn't match one unique source section. Try a more specific request.")
+                raise ValueError("DAN's large-file edit didn't match one unique source section. Try a more specific request.")
             edited_text = edited_text.replace(find_text, replace_text, 1)
             patch_diffs.append("".join(difflib.unified_diff(
                 find_text.splitlines(keepends=True), replace_text.splitlines(keepends=True),
                 fromfile="before/" + os.path.basename(path) + " (matched section)",
                 tofile="after/" + os.path.basename(path) + " (matched section)")))
             if len(edited_text) > MAX_EDIT_CHARS:
-                raise ValueError("Jarvis's proposed edit exceeds the file size limit.")
+                raise ValueError("DAN's proposed edit exceeds the file size limit.")
         proposed_content = edited_text
         diff = "\n".join(patch_diffs) if patch_diffs else "No changes were proposed."
     else:
         if not isinstance(result.get("content"), str):
-            raise ValueError("Jarvis's edit must include complete file contents.")
+            raise ValueError("DAN's edit must include complete file contents.")
         proposed_content = result["content"]
     if not proposed_content.strip() or len(proposed_content) > MAX_EDIT_CHARS:
-        raise ValueError("Jarvis returned empty or oversized file contents.")
+        raise ValueError("DAN returned empty or oversized file contents.")
         diff = "".join(difflib.unified_diff(
             original_text.splitlines(keepends=True), proposed_content.splitlines(keepends=True),
             fromfile="before/" + os.path.basename(path), tofile="after/" + os.path.basename(path)))
@@ -527,10 +527,10 @@ def apply_edit(proposal, backup_dir=None):
         current_bytes = source.read(MAX_SOURCE_CHARS * 4 + 1)
     current_hash = hashlib.sha256(current_bytes).hexdigest()
     if current_hash != proposal.get("original_hash"):
-        raise RuntimeError("This file changed after Jarvis made the proposal. Reload it and request a fresh edit.")
+        raise RuntimeError("This file changed after DAN made the proposal. Reload it and request a fresh edit.")
     text, encoding = _decode_source(current_bytes, path)
     if encoding != proposal.get("encoding"):
-        raise RuntimeError("The source file encoding changed since Jarvis made the proposal.")
+        raise RuntimeError("The source file encoding changed since DAN made the proposal.")
     content = proposal.get("content")
     if not isinstance(content, str) or not content.strip() or len(content) > MAX_EDIT_CHARS:
         raise ValueError("The proposed file contents are invalid.")
@@ -564,7 +564,7 @@ def apply_edit(proposal, backup_dir=None):
 
 
 def rollback_edit(edit_id, backup_dir=None):
-    """Restore an applied edit only when the file still matches Jarvis's version."""
+    """Restore an applied edit only when the file still matches DAN's version."""
     if not re.fullmatch(r"[a-f0-9]{32}", str(edit_id)):
         raise ValueError("Invalid rollback record.")
     backup_dir = backup_dir or _home_paths()[1]
@@ -580,7 +580,7 @@ def rollback_edit(edit_id, backup_dir=None):
     with open(path, "rb") as current:
         current_bytes = current.read(MAX_SOURCE_CHARS * 4 + 1)
     if hashlib.sha256(current_bytes).hexdigest() != record.get("applied_hash"):
-        raise RuntimeError("The file changed after Jarvis edited it. Rollback stopped so your newer work isn't overwritten.")
+        raise RuntimeError("The file changed after DAN edited it. Rollback stopped so your newer work isn't overwritten.")
     backup_name = record.get("backup", "")
     if not re.fullmatch(r"[a-f0-9]{32}\.bak", backup_name):
         raise ValueError("The backup record is invalid.")
