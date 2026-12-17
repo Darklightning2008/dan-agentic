@@ -18,12 +18,20 @@ MAX_WORKFLOWS = 100
 MAX_NODES = 100
 MAX_EDGES = 250
 MAX_HISTORY = 500
+MAX_AUDIT = 2000
 MAX_TEXT = 1000
 NODE_TYPES = {
     "manual_trigger", "schedule_trigger", "file_trigger", "open_url", "create_folder",
     "wait", "notify", "set_data", "if", "http_request", "ai_agent",
 }
 TRIGGER_TYPES = {"manual_trigger", "schedule_trigger", "file_trigger"}
+WORKFLOW_TOOL_PERMISSIONS = {
+    "file_trigger": "Watch local files and folders",
+    "open_url": "Open websites in the browser",
+    "create_folder": "Create folders on the Desktop",
+    "http_request": "Send HTTP requests to services",
+    "ai_agent": "Send workflow data to AI providers",
+}
 _RESERVED_NAMES = {
     "CON", "PRN", "AUX", "NUL",
     *(f"COM{i}" for i in range(1, 10)),
@@ -56,9 +64,40 @@ def _paths(home):
     return {
         "workflows": os.path.join(home, "jarvis_workflows.json"),
         "history": os.path.join(home, "jarvis_workflow_executions.json"),
+        "audit": os.path.join(home, "jarvis_workflow_audit.json"),
         "triggers": os.path.join(home, "jarvis_workflow_trigger_state.json"),
         "credentials": os.path.join(home, "jarvis_workflow_credentials.json"),
     }
+
+
+def workflow_tool_allowed(tool):
+    if tool not in WORKFLOW_TOOL_PERMISSIONS:
+        return True
+    from dan_core import load_conf
+    settings = load_conf().get("workflow_tool_permissions", {})
+    if not isinstance(settings, dict):
+        return True
+    return settings.get(tool, True) is True
+
+
+def require_workflow_tool_permission(tool):
+    if tool in WORKFLOW_TOOL_PERMISSIONS and not workflow_tool_allowed(tool):
+        raise PermissionError(
+            f"Workflow tool permission is disabled: {WORKFLOW_TOOL_PERMISSIONS[tool]}. "
+            "Review Tool permissions in the workflow editor to enable it."
+        )
+
+
+def blocked_workflow_tools(workflow):
+    blocked = []
+    seen = set()
+    for node in workflow.get("nodes", []) if isinstance(workflow, dict) else []:
+        kind = node.get("type") if isinstance(node, dict) else None
+        if (kind in WORKFLOW_TOOL_PERMISSIONS and kind not in seen
+                and not workflow_tool_allowed(kind)):
+            blocked.append((kind, WORKFLOW_TOOL_PERMISSIONS[kind]))
+            seen.add(kind)
+    return blocked
 
 
 def new_workflow(name="New workflow"):
@@ -369,7 +408,10 @@ def save_workflows(home, workflows):
 def _credential_key(name):
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
         raise ValueError("Credential names must be 1 to 80 characters.")
-    return re.sub(r"[^A-Za-z0-9_-]+", "_", name.strip()).strip("_")[:50]
+    key = re.sub(r"[^A-Za-z0-9_-]+", "_", name.strip()).strip("_")[:50]
+    if not key:
+        raise ValueError("Credential names must include letters, numbers, underscores, or hyphens.")
+    return key
 
 
 def credential_names(home):
@@ -388,8 +430,13 @@ def save_credential(home, name, secret):
     key = _credential_key(name)
     if not isinstance(secret, str) or not secret.strip() or len(secret.strip()) > 10_000:
         raise ValueError("Credential value must contain 1 to 10,000 characters.")
-    store_api_secret("workflow_credential_" + key, secret.strip())
     names = credential_names(home)
+    collision = next((item for item in names
+                      if item.casefold() != name.strip().casefold()
+                      and _credential_key(item).casefold() == key.casefold()), None)
+    if collision:
+        raise ValueError(f"Credential name '{name.strip()}' conflicts with saved credential '{collision}'.")
+    store_api_secret("workflow_credential_" + key, secret.strip())
     if name.strip().casefold() not in {item.casefold() for item in names}:
         names.append(name.strip())
     _atomic_json(_paths(home)["credentials"], [{"name": item} for item in names])
@@ -421,6 +468,39 @@ def node_description(node):
                 label = profile["name"]
         return label + ": " + cfg["prompt"][:100]
     return node["label"]
+
+
+def approval_details(workflow, desktop_dir=""):
+    """Build a complete review summary for workflow run and standing approvals."""
+    checked = validate_workflow(workflow)
+    lines = []
+    for index, node in enumerate(checked["nodes"], 1):
+        kind, cfg = node["type"], node["config"]
+        lines.append(f"{index}. {node['label']} — {node_description(node)}")
+        if kind == "create_folder":
+            path = os.path.join(desktop_dir, cfg["name"]) if desktop_dir else cfg["name"]
+            lines.append(f"   Local change: create folder at {path}")
+        elif kind == "open_url":
+            lines.append(f"   Browser action: open {cfg['url']}")
+        elif kind == "http_request":
+            body = json.dumps(cfg.get("body", ""), ensure_ascii=False, indent=2)
+            lines.append(f"   External request: send this body to {cfg['url']} over HTTPS:")
+            lines.append("   " + body.replace("\n", "\n   "))
+            lines.append(
+                "   Template references resolve from trigger input and earlier workflow outputs; "
+                "approval covers those values on future matching runs."
+            )
+            if cfg.get("credential"):
+                lines.append(f"   Authorization: use saved credential '{cfg['credential']}' (secret value hidden).")
+        elif kind == "ai_agent":
+            lines.append(
+                "   Data sharing: send this prompt, trigger input, and prior workflow outputs "
+                "to the configured AI provider(s). Cloud providers receive data off this device; "
+                "a local-first setup may still fall back to a cloud provider if configured. "
+                "This approval covers the resolved input on future matching runs."
+            )
+            lines.append("   Prompt: " + cfg["prompt"])
+    return "\n".join(lines)
 
 
 def generate_workflow(request, agent_id="automation"):
@@ -508,15 +588,25 @@ def _condition(left, operator, right):
 
 def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None):
     kind, cfg = node["type"], node["config"]
+    require_workflow_tool_permission(kind)
     resolved = _resolve(cfg, trigger_data, outputs)
     if kind in TRIGGER_TYPES:
         return trigger_data, "main"
     if kind == "open_url":
-        if not webbrowser.open(resolved["url"]):
+        url = _safe_url(resolved["url"])
+        if not webbrowser.open(url):
             raise RuntimeError("The browser did not accept the workflow URL.")
-        return {"url": resolved["url"]}, "main"
+        return {"url": url}, "main"
     if kind == "create_folder":
-        path = os.path.join(desktop_dir, resolved["name"])
+        name = _safe_folder_name(resolved["name"])
+        root = os.path.abspath(desktop_dir)
+        path = os.path.abspath(os.path.join(root, name))
+        try:
+            within_root = os.path.commonpath((root, path)) == root
+        except ValueError:
+            within_root = False
+        if not within_root:
+            raise ValueError("Folder creation is restricted to the configured Desktop folder.")
         os.makedirs(path, exist_ok=True)
         return {"path": path}, "main"
     if kind == "wait":
@@ -534,17 +624,26 @@ def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None):
         return {"result": _condition(left, cfg["operator"], right)}, (
             "true" if _condition(left, cfg["operator"], right) else "false")
     if kind == "http_request":
-        url = _safe_url(resolved["url"], template=True)
+        # Re-check the fully resolved destination at the moment of the request;
+        # trigger data must not be able to change the approved URL policy.
+        url = _safe_url(resolved["url"])
         body = resolved.get("body")
         data = None if body in (None, "") else (body.encode("utf-8") if isinstance(body, str)
                                                     else json.dumps(body).encode("utf-8"))
+        if data is not None and len(data) > 10_000:
+            raise ValueError("Resolved HTTP request bodies are limited to 10 KB.")
         headers = {"Accept": "application/json"}
         if data is not None:
             headers["Content-Type"] = "application/json"
         credential = cfg.get("credential")
         if credential:
             from dan_core import read_api_secret
-            slug = re.sub(r"[^A-Za-z0-9_-]+", "_", credential).strip("_")[:50]
+            home = home or os.path.expanduser("~")
+            saved_name = next((name for name in credential_names(home)
+                               if name.casefold() == credential.casefold()), None)
+            if saved_name is None:
+                raise RuntimeError(f"Credential '{credential}' isn't approved in DAN's saved credential list.")
+            slug = _credential_key(saved_name)
             secret = read_api_secret("workflow_credential_" + slug)
             if not secret:
                 raise RuntimeError(f"Credential '{credential}' isn't saved in DAN.")
@@ -616,7 +715,56 @@ def execution_history(home, workflow_id=None, limit=100):
     return [item for item in items if isinstance(item, dict)][-max(1, min(limit, MAX_HISTORY)):][::-1]
 
 
-def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None):
+def record_audit_event(home, workflow, event, outcome, *, source="", node_id="", node_label="",
+                       error_type="", execution_id=""):
+    """Append a minimal, secret-free audit record without affecting workflow execution."""
+    if not home or not isinstance(workflow, dict):
+        return False
+    entry = {
+        "id": uuid.uuid4().hex,
+        "timestamp": time.time(),
+        "workflow_id": str(workflow.get("id", ""))[:64],
+        "workflow": str(workflow.get("name", ""))[:80],
+        "event": str(event)[:48],
+        "outcome": str(outcome)[:32],
+    }
+    for key, value, limit in (("source", source, 32), ("node_id", node_id, 64),
+                              ("node_label", node_label, 80), ("error_type", error_type, 80),
+                              ("execution_id", execution_id, 64)):
+        if value:
+            entry[key] = str(value)[:limit]
+    path = _paths(home)["audit"]
+    with _HISTORY_LOCKS_GUARD:
+        lock = _HISTORY_LOCKS.setdefault(path, threading.RLock())
+    with lock:
+        try:
+            with open(path, encoding="utf-8") as source_file:
+                history = json.load(source_file)
+        except (OSError, ValueError, json.JSONDecodeError):
+            history = []
+        history = [item for item in history if isinstance(item, dict)]
+        history.append(entry)
+        try:
+            _atomic_json(path, history[-MAX_AUDIT:])
+        except (OSError, ValueError, TypeError):
+            return False
+    return True
+
+
+def audit_history(home, workflow_id=None, limit=200):
+    try:
+        with open(_paths(home)["audit"], encoding="utf-8") as source:
+            items = json.load(source)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return []
+    if not isinstance(items, list):
+        return []
+    if workflow_id:
+        items = [item for item in items if isinstance(item, dict) and item.get("workflow_id") == workflow_id]
+    return [item for item in items if isinstance(item, dict)][-max(1, min(limit, MAX_AUDIT)):][::-1]
+
+
+def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None, run_source="manual"):
     """Run one validated graph and persist a compact execution record."""
     workflow = validate_workflow(workflow)
     nodes = {node["id"]: node for node in workflow["nodes"]}
@@ -646,6 +794,7 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None)
     except (TypeError, ValueError):
         execution["input_data"] = {}
     failure = None
+    failure_type = ""
     for node_id in ordered:
         node = nodes[node_id]
         if node_id != trigger["id"] and not any(
@@ -663,6 +812,7 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None)
                      "duration": round(time.time() - started, 3)}
         except Exception as error:
             failure = f"{node['label']}: {error}"
+            failure_type = type(error).__name__
             entry = {"node_id": node_id, "label": node["label"], "status": "failed",
                      "duration": round(time.time() - started, 3), "error": str(error)[:800]}
             execution["nodes"].append(entry)
@@ -673,6 +823,11 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None)
     execution["finished"] = time.time()
     if home:
         _record_execution(home, execution)
+        record_audit_event(home, workflow, "execution", execution["status"],
+                           source=run_source,
+                           node_id=entry.get("node_id", "") if failure else "",
+                           node_label=entry.get("label", "") if failure else "",
+                           error_type=failure_type, execution_id=execution["id"])
     if failure:
         raise RuntimeError(failure)
     return execution
@@ -703,7 +858,7 @@ class WorkflowRunner:
         with self._pending_lock:
             self._pending.clear()
 
-    def run(self, workflow, trigger_data=None, automatic=False):
+    def run(self, workflow, trigger_data=None, automatic=False, run_source=None):
         """Start a manual or queued automatic run in a background thread."""
         checked = validate_workflow(workflow)
         if automatic:
@@ -715,7 +870,7 @@ class WorkflowRunner:
                 return None
         thread = threading.Thread(
             target=self._execute,
-            args=(checked, trigger_data or {}, "automatic" if automatic else "manual"),
+            args=(checked, trigger_data or {}, "automatic" if automatic else (run_source or "manual")),
             daemon=True,
         )
         thread.start()
@@ -728,7 +883,8 @@ class WorkflowRunner:
             self._running.add(workflow["id"])
         try:
             execution = run_workflow(workflow, self.desktop_dir, self.notify,
-                                     trigger_data=trigger_data, home=self.home)
+                                     trigger_data=trigger_data, home=self.home,
+                                     run_source=run_source)
         except Exception as error:
             latest = execution_history(self.home, workflow["id"], 1)
             execution = latest[0] if latest else {"workflow": workflow["name"], "status": "failed", "error": str(error)}
@@ -793,6 +949,11 @@ class WorkflowRunner:
                 continue
             trigger = next(node for node in workflow["nodes"] if node["type"] in TRIGGER_TYPES)
             key = workflow["id"] + ":" + trigger["id"]
+            if trigger["type"] == "file_trigger" and not workflow_tool_allowed("file_trigger"):
+                if state.get(key) != {"permission_disabled": True}:
+                    state[key] = {"permission_disabled": True}
+                    state_changed = True
+                continue
             if trigger["type"] == "schedule_trigger":
                 schedule = trigger["config"]
                 if schedule.get("schedule_type") == "daily":
@@ -829,6 +990,10 @@ class WorkflowRunner:
                         changes.append((workflow, {"scheduled_at": now}))
             elif trigger["type"] == "file_trigger":
                 snapshot = _file_snapshot(trigger["config"])
+                if state.get(key) == {"permission_disabled": True}:
+                    state[key] = snapshot
+                    state_changed = True
+                    continue
                 if key not in state:
                     state[key] = snapshot
                     state_changed = True

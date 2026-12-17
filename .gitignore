@@ -31,6 +31,7 @@ jarvis_agents.json
 jarvis_workflows.json
 jarvis_workflow_credentials.json
 jarvis_workflow_executions.json
+jarvis_workflow_audit.json
 jarvis_workflow_trigger_state.json
 history.json
 hand_landmarker.task

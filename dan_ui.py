@@ -1164,7 +1164,12 @@ class WorkflowBuilderWindow(Panel):
         box.button(QMessageBox.Yes).setText("Run workflow")
         box.button(QMessageBox.No).setText("Cancel")
         box.setDefaultButton(QMessageBox.No)
-        if box.exec() != QMessageBox.Yes:
+        approved = box.exec() == QMessageBox.Yes
+        dan_workflows.record_audit_event(
+            _HOME, workflow, "run_review", "approved" if approved else "cancelled",
+            source="workflow_builder",
+        )
+        if not approved:
             return
         self.status.setText("Running workflow...")
         self.busy = True
@@ -1172,7 +1177,9 @@ class WorkflowBuilderWindow(Panel):
             self.signals.notification.emit(message)
         def task():
             try:
-                dan_workflows.run_workflow(workflow, special_dir("desktop"), notify)
+                dan_workflows.run_workflow(
+                    workflow, special_dir("desktop"), notify, home=_HOME, run_source="manual",
+                )
                 result = f"Workflow '{workflow['name']}' finished."
             except Exception as error:
                 result = "Workflow stopped: " + str(error)
@@ -1429,6 +1436,9 @@ class GraphWorkflowBuilderWindow(Panel):
         self.run_button.setProperty("accent", True)
         self.run_button.clicked.connect(self._run)
         editor_actions.addWidget(self.run_button)
+        permissions_button = QPushButton("Tool permissions")
+        permissions_button.clicked.connect(self._edit_tool_permissions)
+        editor_actions.addWidget(permissions_button)
         editor_layout.addLayout(editor_actions)
         self.views.addTab(self.editor_page, "Editor")
 
@@ -1477,6 +1487,21 @@ class GraphWorkflowBuilderWindow(Panel):
         self.history.itemDoubleClicked.connect(self._show_execution)
         runs_layout.addWidget(self.history, 1)
         self.views.addTab(self.runs_page, "Runs")
+
+        self.audit_page = QWidget()
+        audit_layout = QVBoxLayout(self.audit_page)
+        audit_header = QHBoxLayout()
+        audit_header.addWidget(QLabel("Workflow approvals, cancellations, and outcomes"))
+        audit_header.addStretch()
+        audit_refresh = QPushButton("Refresh audit")
+        audit_refresh.clicked.connect(self._refresh_audit)
+        audit_header.addWidget(audit_refresh)
+        audit_layout.addLayout(audit_header)
+        self.audit = QListWidget()
+        self.audit.itemDoubleClicked.connect(self._show_audit_event)
+        audit_layout.addWidget(self.audit, 1)
+        self.views.addTab(self.audit_page, "Audit")
+        self.views.currentChanged.connect(lambda _index: self._refresh_audit())
 
         self.status = QLabel("Choose a workflow, or create one to get started.")
         self.status.setWordWrap(True)
@@ -1644,7 +1669,12 @@ class GraphWorkflowBuilderWindow(Panel):
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
         box.setWindowModality(Qt.WindowModal)
-        return box.exec() == QMessageBox.Yes
+        approved = box.exec() == QMessageBox.Yes
+        dan_workflows.record_audit_event(
+            _HOME, self.workflow, "draft_discard_review",
+            "approved" if approved else "cancelled", source="workflow_editor",
+        )
+        return approved
 
     def _close_editor(self):
         if not self._is_dirty() or self._confirm_discard("close the editor"):
@@ -2113,14 +2143,14 @@ class GraphWorkflowBuilderWindow(Panel):
         return workflow["name"], nodes, workflow["edges"]
 
     def _confirm_publish_enabled_changes(self, workflow):
-        details = "\n".join(f"{node['label']}: {dan_workflows.node_description(node)}"
-                            for node in workflow["nodes"])
+        details = dan_workflows.approval_details(workflow, special_dir("desktop"))
         box = QMessageBox(self)
         box.setWindowTitle("Review enabled workflow changes")
         box.setIcon(QMessageBox.Warning)
         box.setText(f"Save these changes to enabled workflow '{workflow['name']}'?")
         box.setInformativeText(
-            "The saved automation keeps running its current version until you confirm this review.")
+            "Review the complete actions and data sharing. Confirming updates the automation's "
+            "standing approval for future scheduled or file-triggered runs.")
         box.setDetailedText(details)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         box.button(QMessageBox.Yes).setText("Review and save")
@@ -2128,7 +2158,12 @@ class GraphWorkflowBuilderWindow(Panel):
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
         box.setWindowModality(Qt.WindowModal)
-        return box.exec() == QMessageBox.Yes
+        approved = box.exec() == QMessageBox.Yes
+        dan_workflows.record_audit_event(
+            _HOME, workflow, "enabled_workflow_update_review",
+            "approved" if approved else "cancelled", source="workflow_editor",
+        )
+        return approved
 
     def _toggle_enabled(self):
         trigger = next(node for node in self.workflow["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES)
@@ -2138,18 +2173,28 @@ class GraphWorkflowBuilderWindow(Panel):
             self.workflow["enabled"] = False
             if self._save():
                 self._render()
+                dan_workflows.record_audit_event(
+                    _HOME, self.workflow, "automation_state", "disabled", source="workflow_editor",
+                )
             else:
                 self.workflow["enabled"] = True
             return
-        details = "\n".join(dan_workflows.node_description(node) for node in self.workflow["nodes"])
+        blocked = dan_workflows.blocked_workflow_tools(self.workflow)
+        if blocked:
+            names = ", ".join(label for _, label in blocked)
+            self.status.setText(f"Enable blocked by Tool permissions: {names}. Review Tool permissions first.")
+            return
+        details = dan_workflows.approval_details(self.workflow, special_dir("desktop"))
         box = QMessageBox(self)
         box.setWindowTitle("Enable automation")
         box.setIcon(QMessageBox.Warning)
         box.setText(f"Enable '{self.name.text()}'?")
         extra = (" AI agent nodes send their input to your configured AI provider." if any(
             node["type"] == "ai_agent" for node in self.workflow["nodes"]) else "")
-        box.setInformativeText("DAN will start this workflow from its schedule or watched-folder trigger. "
-                               "Review the nodes first." + extra)
+        box.setInformativeText(
+            "DAN will start this workflow from its schedule or watched-folder trigger. "
+            "Confirming gives it continuing approval to perform these actions on future runs "
+            "until you disable the automation." + extra)
         box.setDetailedText(details)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         box.button(QMessageBox.Yes).setText("Enable automation")
@@ -2157,11 +2202,19 @@ class GraphWorkflowBuilderWindow(Panel):
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
         box.setWindowModality(Qt.WindowModal)
-        if box.exec() != QMessageBox.Yes:
+        approved = box.exec() == QMessageBox.Yes
+        dan_workflows.record_audit_event(
+            _HOME, self.workflow, "automation_enable_review",
+            "approved" if approved else "cancelled", source="workflow_editor",
+        )
+        if not approved:
             return
         self.workflow["enabled"] = True
         if self._save():
             self._render()
+            dan_workflows.record_audit_event(
+                _HOME, self.workflow, "automation_state", "enabled", source="workflow_editor",
+            )
         else:
             self.workflow["enabled"] = False
 
@@ -2179,6 +2232,44 @@ class GraphWorkflowBuilderWindow(Panel):
         except (ValueError, OSError, RuntimeError) as error:
             self.status.setText(str(error))
 
+    def _edit_tool_permissions(self):
+        saved = load_conf().get("workflow_tool_permissions", {})
+        if not isinstance(saved, dict):
+            saved = {}
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Workflow tool permissions")
+        layout = QVBoxLayout(dialog)
+        intro = QLabel(
+            "Choose which workflow tools DAN may use. Permissions are checked again "
+            "at execution time, including for scheduled and file-triggered runs."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        checks = {}
+        for tool, label in dan_workflows.WORKFLOW_TOOL_PERMISSIONS.items():
+            checkbox = QCheckBox(label)
+            checkbox.setChecked(saved.get(tool, True) is True)
+            checks[tool] = checkbox
+            layout.addWidget(checkbox)
+        buttons = QHBoxLayout()
+        save = QPushButton("Save permissions")
+        save.setProperty("accent", True)
+        cancel = QPushButton("Cancel")
+        save.clicked.connect(dialog.accept)
+        cancel.clicked.connect(dialog.reject)
+        buttons.addStretch()
+        buttons.addWidget(cancel)
+        buttons.addWidget(save)
+        layout.addLayout(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        permissions = {tool: checkbox.isChecked() for tool, checkbox in checks.items()}
+        update_conf(workflow_tool_permissions=permissions)
+        if load_conf().get("workflow_tool_permissions") != permissions:
+            self.status.setText("DAN couldn't save workflow tool permissions.")
+            return
+        self.status.setText("Workflow tool permissions saved. Changes apply at the next execution.")
+
     def _run(self):
         if self.busy:
             self.status.setText("A workflow is already running.")
@@ -2190,8 +2281,12 @@ class GraphWorkflowBuilderWindow(Panel):
         except ValueError as error:
             self.status.setText(str(error))
             return
-        details = "\n".join(f"{node['label']}: {dan_workflows.node_description(node)}"
-                            for node in workflow["nodes"])
+        blocked = dan_workflows.blocked_workflow_tools(workflow)
+        if blocked:
+            names = ", ".join(label for _, label in blocked)
+            self.status.setText(f"Run blocked by Tool permissions: {names}. Review Tool permissions first.")
+            return
+        details = dan_workflows.approval_details(workflow, special_dir("desktop"))
         box = QMessageBox(self)
         box.setWindowTitle("Review workflow run")
         box.setIcon(QMessageBox.Question)
@@ -2204,7 +2299,12 @@ class GraphWorkflowBuilderWindow(Panel):
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
         box.setWindowModality(Qt.WindowModal)
-        if box.exec() != QMessageBox.Yes:
+        approved = box.exec() == QMessageBox.Yes
+        dan_workflows.record_audit_event(
+            _HOME, workflow, "run_review", "approved" if approved else "cancelled",
+            source="manual_run",
+        )
+        if not approved:
             return
         self.busy = True
         self.run_button.setEnabled(False)
@@ -2219,6 +2319,47 @@ class GraphWorkflowBuilderWindow(Panel):
             item = QListWidgetItem(f"{when}  ·  {execution.get('status', 'unknown')}  ·  {execution.get('error', '')[:80]}")
             item.setData(Qt.UserRole, execution)
             self.history.addItem(item)
+        self._refresh_audit()
+
+    def _refresh_audit(self):
+        if not hasattr(self, "audit"):
+            return
+        self.audit.clear()
+        workflow_id = self.workflow.get("id")
+        for event in dan_workflows.audit_history(_HOME, workflow_id, 100):
+            stamp = event.get("timestamp", 0)
+            stamp = stamp if isinstance(stamp, (int, float)) else 0
+            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp))
+            label = event.get("event", "event").replace("_", " ").title()
+            item = QListWidgetItem(
+                f"{when}  ·  {label}  ·  {event.get('outcome', 'unknown')}  ·  {event.get('source', '')}"
+            )
+            item.setData(Qt.UserRole, event)
+            self.audit.addItem(item)
+
+    def _show_audit_event(self, item):
+        event = item.data(Qt.UserRole) or {}
+        stamp = event.get("timestamp", 0)
+        stamp = stamp if isinstance(stamp, (int, float)) else 0
+        lines = [
+            f"Workflow: {event.get('workflow', '')}",
+            f"Event: {event.get('event', '')}",
+            f"Outcome: {event.get('outcome', '')}",
+            f"Source: {event.get('source', '')}",
+            "Time: " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp)),
+        ]
+        if event.get("execution_id"):
+            lines.append(f"Execution ID: {event['execution_id']}")
+        if event.get("node_label"):
+            lines.append(f"Step: {event['node_label']} ({event.get('node_id', '')})")
+        if event.get("error_type"):
+            lines.append(f"Failure type: {event['error_type']}")
+        box = QMessageBox(self)
+        box.setWindowTitle("Workflow audit event")
+        box.setText("\n".join(lines))
+        box.setStandardButtons(QMessageBox.Ok)
+        box.setWindowModality(Qt.WindowModal)
+        box.exec()
 
     def _show_execution(self, item):
         record = item.data(Qt.UserRole) or {}
@@ -2248,21 +2389,34 @@ class GraphWorkflowBuilderWindow(Panel):
         if not workflow:
             self.status.setText("The saved workflow for this execution no longer exists.")
             return
+        blocked = dan_workflows.blocked_workflow_tools(workflow)
+        if blocked:
+            names = ", ".join(label for _, label in blocked)
+            self.status.setText(f"Retry blocked by Tool permissions: {names}. Review Tool permissions first.")
+            return
         box = QMessageBox(self)
         box.setWindowTitle("Retry workflow")
         box.setIcon(QMessageBox.Warning)
         box.setText(f"Retry '{workflow['name']}'?")
         box.setInformativeText("Retry reruns the workflow from its trigger. External actions may happen again.")
+        box.setDetailedText(dan_workflows.approval_details(workflow, special_dir("desktop")))
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         box.button(QMessageBox.Yes).setText("Retry workflow")
         box.button(QMessageBox.No).setText("Cancel")
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
         box.setWindowModality(Qt.WindowModal)
-        if box.exec() == QMessageBox.Yes:
+        approved = box.exec() == QMessageBox.Yes
+        dan_workflows.record_audit_event(
+            _HOME, workflow, "retry_review", "approved" if approved else "cancelled",
+            source="retry",
+        )
+        if approved:
             self.busy = True
             self.run_button.setEnabled(False)
-            self.dog.workflow_runner.run(workflow, record.get("input_data", {}))
+            self.dog.workflow_runner.run(
+                workflow, record.get("input_data", {}), run_source="retry",
+            )
 
     def _execution_finished(self, execution):
         if execution.get("run_source") == "automatic":

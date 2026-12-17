@@ -292,8 +292,44 @@ class _Credential(ctypes.Structure):
 def _credential_target(field):
     return f"Jarvis/{field}"
 
+
+def _remove_legacy_secret(field):
+    """Remove a migrated API secret from current and Buddy-era settings files."""
+    paths = (CONF, os.path.join(_HOME, ".buddy_settings.json"))
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as source:
+                settings = json.load(source)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            raise OSError(f"Could not safely remove a legacy API key from {path}.") from error
+        if not isinstance(settings, dict) or field not in settings:
+            continue
+        del settings[field]
+        directory = os.path.dirname(path) or _HOME
+        fd, temporary = tempfile.mkstemp(prefix=".dan-settings-", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as output:
+                json.dump(settings, output, ensure_ascii=False)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+
 def read_api_secret(field):
-    """Read an API key from Windows Credential Manager, with legacy settings fallback."""
+    """Read an API key from Windows Credential Manager and migrate legacy settings."""
+    if SYSTEM != "Windows":
+        if load_conf().get(field):
+            raise OSError(
+                "A legacy API key is in plaintext settings, and no secure credential backend "
+                "is configured on this platform. Remove that setting or provide the key via its environment variable."
+            )
+        return None
+
     if SYSTEM == "Windows":
         credential = ctypes.POINTER(_Credential)()
         advapi = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
@@ -304,9 +340,11 @@ def read_api_secret(field):
         if advapi.CredReadW(_credential_target(field), 1, 0, ctypes.byref(credential)):
             try:
                 item = credential.contents
-                return ctypes.string_at(item.CredentialBlob, item.CredentialBlobSize).decode("utf-8")
+                secret = ctypes.string_at(item.CredentialBlob, item.CredentialBlobSize).decode("utf-8")
             finally:
                 advapi.CredFree(credential)
+            _remove_legacy_secret(field)
+            return secret
         error = ctypes.get_last_error()
         if error != 1168:  # ERROR_NOT_FOUND
             raise OSError(error, "Could not read the DAN API key from Windows Credential Manager.")
@@ -317,8 +355,10 @@ def read_api_secret(field):
 
 def store_api_secret(field, value):
     if SYSTEM != "Windows":
-        update_conf(**{field: value})
-        return
+        raise OSError(
+            "Secure API key storage is available through Windows Credential Manager. "
+            "On this platform, provide keys through environment variables instead of saving them in settings."
+        )
     encoded = value.encode("utf-8")
     blob = ctypes.create_string_buffer(encoded)
     item = _Credential(
@@ -330,11 +370,7 @@ def store_api_secret(field, value):
     if not advapi.CredWriteW(ctypes.byref(item), 0):
         error = ctypes.get_last_error()
         raise OSError(error, "Could not save the API key to Windows Credential Manager.")
-    conf = load_conf()
-    if field in conf:
-        del conf[field]
-        with open(CONF, "w", encoding="utf-8") as f:
-            json.dump(conf, f)
+    _remove_legacy_secret(field)
 
 def move_to_recycle_bin(path):
     if SYSTEM != "Windows":

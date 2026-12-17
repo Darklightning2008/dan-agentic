@@ -15,9 +15,9 @@ Keep an item open until it has verification evidence. Existing code below is a s
 
 - [ ] Human approval for sensitive actions — verify existing prompts and apply the same checks to workflow execution.
 - [ ] Secure API credential storage — verify credential storage paths and review the Git snapshot before pushing.
-- [ ] Tool permission controls — verify permissions at the point of execution.
-- [ ] Execution history and audit logs — build on workflow execution records and verify approval, failure, and cancellation records.
-- [ ] File backup and rollback — verify the existing coding tool's backup and restore flow with disposable files.
+- [x] Tool permission controls — verified 2026-12-17 with temporary workflows: disabled HTTP permission blocked before the network call, and disabled file-watch permission prevented the filesystem scan. Workflow permissions are managed in the workflow editor and checked again by the executor.
+- [x] Execution history and audit logs — verified 2026-12-17 in a temporary home: approval/cancel decisions and successful/failed run outcomes were recorded and reviewable. The audit file omitted trigger data and is ignored by Git; the workflow editor now has a separate Audit tab.
+- [x] File backup and rollback — verified 2026-12-18 with a disposable source: the original backup was captured, rollback restored it, and rollback refused to overwrite a later user edit. The Coding Assistant asks for confirmation before apply and restore.
 
 ## P1 — Business capabilities
 
