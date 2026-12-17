@@ -21,7 +21,8 @@ MAX_HISTORY = 500
 MAX_TEXT = 1000
 NODE_TYPES = {
     "manual_trigger", "schedule_trigger", "file_trigger", "open_url", "create_folder",
-    "wait", "notify", "set_data", "if", "http_request", "ai_agent",
+    "wait", "notify", "set_data", "if", "http_request", "ai_agent", "invoice_summary", "order_shortages",
+    "order_specialist",
 }
 TRIGGER_TYPES = {"manual_trigger", "schedule_trigger", "file_trigger"}
 _RESERVED_NAMES = {
@@ -80,7 +81,9 @@ def node_default(kind, node_id=None, position=None):
         "manual_trigger": "Manual start", "schedule_trigger": "Schedule", "file_trigger": "File event",
         "open_url": "Open website", "create_folder": "Create Desktop folder", "wait": "Wait",
         "notify": "Notification", "set_data": "Set data", "if": "If / else",
-        "http_request": "HTTP request", "ai_agent": "AI agent",
+        "http_request": "HTTP request", "ai_agent": "AI agent", "invoice_summary": "Check and total invoices",
+        "order_shortages": "Allocate stock and check shortages",
+        "order_specialist": "Draft report and customer replies",
     }
     return {"id": node_id or uuid.uuid4().hex[:12], "type": kind,
             "label": labels[kind], "config": {}, "position": position or [120, 120]}
@@ -101,7 +104,8 @@ def _safe_url(value, *, template=False):
 def _safe_folder_name(value):
     if (not isinstance(value, str) or not value.strip() or len(value.strip()) > 80
             or value.strip() in (".", "..") or value.strip().split(".", 1)[0].upper() in _RESERVED_NAMES
-            or any(char in value for char in '<>:"/\\|?*') or value.endswith((".", " "))):
+            or any(ord(char) < 32 or char in '<>:"/\\|?*' for char in value)
+            or value.endswith((".", " "))):
         raise ValueError("Use a safe Windows folder name up to 80 characters.")
     return value.strip()
 
@@ -109,8 +113,23 @@ def _safe_folder_name(value):
 def _validate_config(kind, config):
     if not isinstance(config, dict):
         raise ValueError("Node settings must be an object.")
-    if kind in ("manual_trigger",):
+    if kind in ("manual_trigger", "order_specialist"):
         return {}
+    if kind == "order_shortages":
+        checked = {}
+        for key in ("orders", "inventory"):
+            path = config.get(key)
+            if (not isinstance(path, str) or not os.path.isabs(path) or "\0" in path
+                    or len(path) > 1000 or not path.lower().endswith((".csv", ".xlsx"))):
+                raise ValueError(f"Choose an absolute CSV or XLSX path for {key}.")
+            checked[key] = path
+        return checked
+    if kind == "invoice_summary":
+        path = config.get("path")
+        if (not isinstance(path, str) or not os.path.isabs(path) or "\0" in path
+                or not path.lower().endswith(".csv") or len(path) > 1000):
+            raise ValueError("Choose an absolute path to a CSV file.")
+        return {"path": path}
     if kind == "schedule_trigger":
         schedule_type = config.get("schedule_type", "interval")
         if schedule_type == "daily":
@@ -408,6 +427,12 @@ def node_description(node):
     if kind == "create_folder": return "Create Desktop folder " + cfg["name"]
     if kind == "wait": return f"Wait {cfg['seconds']} seconds"
     if kind == "notify": return "Notify: " + cfg["message"][:100]
+    if kind == "invoice_summary":
+        return "Read and summarize invoice CSV: " + cfg["path"]
+    if kind == "order_shortages":
+        return f"Read orders from {cfg['orders']} and inventory from {cfg['inventory']}."
+    if kind == "order_specialist":
+        return "Share verified counts and anonymous case references with the configured AI provider."
     if kind == "set_data": return "Set " + ", ".join(cfg["fields"])
     if kind == "if": return f"If {cfg['left']} {cfg['operator']} {cfg['right']}"
     if kind == "http_request": return f"{cfg['method']} {cfg['url']}"
@@ -506,17 +531,36 @@ def _condition(left, operator, right):
     return False
 
 
-def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None):
+def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None, check_cancelled=None,
+                  column_resolver=None):
     kind, cfg = node["type"], node["config"]
+    if kind == "order_specialist":
+        from dan_business import delegate_shortages
+
+        return delegate_shortages(home or os.path.expanduser("~"), outputs.get("allocate", {}),
+                                  check_cancelled or (lambda: None)), "main"
+    if kind == "order_shortages":
+        from dan_business import analyze_orders
+
+        return analyze_orders(cfg["orders"], cfg["inventory"], check_cancelled or (lambda: None),
+                              column_resolver), "main"
+    if kind == "invoice_summary":
+        from dan_objectives import summarize_invoices
+
+        return summarize_invoices(cfg["path"], check_cancelled or (lambda: None)), "main"
     resolved = _resolve(cfg, trigger_data, outputs)
     if kind in TRIGGER_TYPES:
         return trigger_data, "main"
     if kind == "open_url":
-        if not webbrowser.open(resolved["url"]):
+        url = _safe_url(resolved["url"])
+        if not webbrowser.open(url):
             raise RuntimeError("The browser did not accept the workflow URL.")
-        return {"url": resolved["url"]}, "main"
+        return {"url": url}, "main"
     if kind == "create_folder":
-        path = os.path.join(desktop_dir, resolved["name"])
+        path = os.path.join(desktop_dir, _safe_folder_name(resolved["name"]))
+        desktop_root = os.path.realpath(desktop_dir)
+        if os.path.normcase(os.path.dirname(os.path.realpath(path))) != os.path.normcase(desktop_root):
+            raise PermissionError("The workflow folder must stay inside the Desktop directory.")
         os.makedirs(path, exist_ok=True)
         return {"path": path}, "main"
     if kind == "wait":
@@ -534,7 +578,7 @@ def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None):
         return {"result": _condition(left, cfg["operator"], right)}, (
             "true" if _condition(left, cfg["operator"], right) else "false")
     if kind == "http_request":
-        url = _safe_url(resolved["url"], template=True)
+        url = _safe_url(resolved["url"])
         body = resolved.get("body")
         data = None if body in (None, "") else (body.encode("utf-8") if isinstance(body, str)
                                                     else json.dumps(body).encode("utf-8"))
@@ -585,7 +629,10 @@ def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None):
 
 
 def _record_execution(home, execution):
-    path = _paths(home)["history"]
+    return _append_record(_paths(home)["history"], execution)
+
+
+def _append_record(path, record):
     with _HISTORY_LOCKS_GUARD:
         lock = _HISTORY_LOCKS.setdefault(path, threading.RLock())
     with lock:
@@ -594,8 +641,8 @@ def _record_execution(home, execution):
                 history = json.load(source)
         except (OSError, ValueError, json.JSONDecodeError):
             history = []
-        history = [item for item in history if isinstance(item, dict)]
-        history.append(execution)
+        history = [item for item in history if isinstance(item, dict)] if isinstance(history, list) else []
+        history.append(record)
         try:
             _atomic_json(path, history[-MAX_HISTORY:])
         except (OSError, ValueError, TypeError):
@@ -604,8 +651,12 @@ def _record_execution(home, execution):
 
 
 def execution_history(home, workflow_id=None, limit=100):
+    return _read_records(_paths(home)["history"], workflow_id, limit)
+
+
+def _read_records(path, workflow_id, limit):
     try:
-        with open(_paths(home)["history"], encoding="utf-8") as source:
+        with open(path, encoding="utf-8") as source:
             items = json.load(source)
     except (OSError, ValueError, json.JSONDecodeError):
         return []
@@ -616,11 +667,49 @@ def execution_history(home, workflow_id=None, limit=100):
     return [item for item in items if isinstance(item, dict)][-max(1, min(limit, MAX_HISTORY)):][::-1]
 
 
-def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None):
+def _audit_path(home):
+    return os.path.join(home, "jarvis_workflow_audit.json")
+
+
+def workflow_audit(home, workflow_id=None, limit=100):
+    return _read_records(_audit_path(home), workflow_id, limit)
+
+
+def record_run_review(home, workflow_id, action, approved):
+    if action not in {"run", "retry", "invoice", "orders", "orders_specialist"}:
+        raise ValueError("Unknown workflow review action.")
+    run_id = uuid.uuid4().hex
+    saved = _append_record(_audit_path(home), {
+        "run_id": run_id, "workflow_id": workflow_id, "at": time.time(),
+        "event": "review", "action": action, "status": "approved" if approved else "declined",
+    })
+    if not saved:
+        raise OSError("The workflow review could not be saved to the audit log.")
+    return run_id
+
+
+class WorkflowRunFailed(RuntimeError):
+    def __init__(self, execution):
+        super().__init__(execution["error"])
+        self.execution = execution
+
+
+class WorkflowCancelled(Exception):
+    pass
+
+
+def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
+                 cancel_event=None, on_progress=None, allowed_tools=None, run_id=None, column_resolver=None):
     """Run one validated graph and persist a compact execution record."""
     workflow = validate_workflow(workflow)
     nodes = {node["id"]: node for node in workflow["nodes"]}
     trigger = next(node for node in workflow["nodes"] if node["type"] in TRIGGER_TYPES)
+    # Explicit scopes narrow the normal workflow capabilities for the current run.
+    permitted = NODE_TYPES - TRIGGER_TYPES if allowed_tools is None else frozenset(allowed_tools)
+    if any(node["type"] == "invoice_summary" for node in nodes.values()):
+        permitted = permitted & {"invoice_summary", "notify"}
+    if any(node["type"] == "order_shortages" for node in nodes.values()):
+        permitted = permitted & {"order_shortages", "order_specialist", "notify"}
     context = trigger_data if isinstance(trigger_data, dict) else {}
     activated_edges, outputs = set(), {}
     incoming = {node_id: [] for node_id in nodes}
@@ -638,7 +727,7 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None)
                 indegree[edge["to"]] -= 1
                 if indegree[edge["to"]] == 0:
                     ready.append(edge["to"])
-    execution = {"id": uuid.uuid4().hex, "workflow_id": workflow["id"], "workflow": workflow["name"],
+    execution = {"id": run_id or uuid.uuid4().hex, "workflow_id": workflow["id"], "workflow": workflow["name"],
                  "trigger": trigger["type"], "started": time.time(), "status": "running", "nodes": []}
     try:
         input_json = json.dumps(context, ensure_ascii=False)
@@ -646,6 +735,12 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None)
     except (TypeError, ValueError):
         execution["input_data"] = {}
     failure = None
+    cancelled = False
+
+    def check_cancelled():
+        if cancel_event is not None and cancel_event.is_set():
+            raise WorkflowCancelled()
+
     for node_id in ordered:
         node = nodes[node_id]
         if node_id != trigger["id"] and not any(
@@ -654,13 +749,35 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None)
             continue
         started = time.time()
         try:
-            result, output_port = _execute_node(node, desktop_dir, context, outputs, notify, home=home)
+            check_cancelled()
+            kind = node["type"]
+            if kind not in TRIGGER_TYPES and kind not in permitted:
+                raise PermissionError(f"This run is not permitted to use the {kind} tool.")
+            if kind == "invoice_summary" and trigger["type"] != "manual_trigger":
+                raise PermissionError("Invoice analysis requires a reviewed manual run.")
+            if kind == "order_shortages" and trigger["type"] != "manual_trigger":
+                raise PermissionError("Order analysis requires a reviewed manual run.")
+            if kind == "order_specialist" and (trigger["type"] != "manual_trigger"
+                    or allowed_tools is None or workflow["id"] != "local-order-shortages"):
+                raise PermissionError("The fulfillment specialist requires explicit approval for this order run.")
+            if on_progress:
+                on_progress({"label": node["label"], "status": "running", "completed": len(execution["nodes"])})
+            check_cancelled()
+            options = {"check_cancelled": check_cancelled} if cancel_event is not None else {}
+            if column_resolver is not None and kind == "order_shortages":
+                options["column_resolver"] = column_resolver
+            result, output_port = _execute_node(node, desktop_dir, context, outputs, notify, home=home, **options)
             outputs[node_id] = result if isinstance(result, dict) else {"value": result}
             for edge in workflow["edges"]:
                 if edge["from"] == node_id and edge["port"] == output_port:
                     activated_edges.add((node_id, edge["to"], edge["port"]))
             entry = {"node_id": node_id, "label": node["label"], "status": "success",
                      "duration": round(time.time() - started, 3)}
+        except WorkflowCancelled:
+            cancelled = True
+            execution["nodes"].append({"node_id": node_id, "label": node["label"], "status": "cancelled",
+                                       "duration": round(time.time() - started, 3)})
+            break
         except Exception as error:
             failure = f"{node['label']}: {error}"
             entry = {"node_id": node_id, "label": node["label"], "status": "failed",
@@ -668,13 +785,22 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None)
             execution["nodes"].append(entry)
             break
         execution["nodes"].append(entry)
-    execution["status"] = "failed" if failure else "success"
+        if on_progress:
+            on_progress({"label": node["label"], "status": "success", "completed": len(execution["nodes"])})
+    execution["status"] = "cancelled" if cancelled else ("failed" if failure else "success")
     execution["error"] = failure or ""
     execution["finished"] = time.time()
     if home:
-        _record_execution(home, execution)
+        history_saved = _record_execution(home, execution)
+        audit_saved = _append_record(_audit_path(home), {
+            "run_id": execution["id"], "workflow_id": workflow["id"], "at": execution["finished"],
+            "event": "execution", "status": execution["status"],
+            "steps": [{"node_id": step["node_id"], "status": step["status"]} for step in execution["nodes"]],
+        })
+        if not history_saved or not audit_saved:
+            execution["history_warning"] = "Workflow history or audit data could not be saved."
     if failure:
-        raise RuntimeError(failure)
+        raise WorkflowRunFailed(execution)
     return execution
 
 
@@ -703,9 +829,12 @@ class WorkflowRunner:
         with self._pending_lock:
             self._pending.clear()
 
-    def run(self, workflow, trigger_data=None, automatic=False):
+    def run(self, workflow, trigger_data=None, automatic=False, *, cancel_event=None, on_progress=None,
+            allowed_tools=None, run_id=None, notify_override=None, column_resolver=None):
         """Start a manual or queued automatic run in a background thread."""
         checked = validate_workflow(workflow)
+        if automatic and allowed_tools is not None:
+            raise ValueError("A run-specific tool scope requires a manual run.")
         if automatic:
             with self._lock:
                 busy = checked["id"] in self._running
@@ -716,22 +845,35 @@ class WorkflowRunner:
         thread = threading.Thread(
             target=self._execute,
             args=(checked, trigger_data or {}, "automatic" if automatic else "manual"),
+            kwargs={key: value for key, value in {
+                "cancel_event": cancel_event, "on_progress": on_progress,
+                "run_id": run_id,
+                "notify_override": notify_override,
+                "column_resolver": column_resolver,
+                "allowed_tools": frozenset(allowed_tools) if allowed_tools is not None else None,
+            }.items() if value is not None},
             daemon=True,
         )
         thread.start()
         return thread
 
-    def _execute(self, workflow, trigger_data, run_source="manual"):
+    def _execute(self, workflow, trigger_data, run_source="manual", notify_override=None, **options):
         with self._lock:
             if workflow["id"] in self._running:
                 return
             self._running.add(workflow["id"])
         try:
-            execution = run_workflow(workflow, self.desktop_dir, self.notify,
-                                     trigger_data=trigger_data, home=self.home)
+            execution = run_workflow(workflow, self.desktop_dir, notify_override or self.notify,
+                                     trigger_data=trigger_data, home=self.home, **options)
+        except WorkflowRunFailed as error:
+            execution = error.execution
+            execution["run_source"] = run_source
+            self.on_result(execution)
         except Exception as error:
-            latest = execution_history(self.home, workflow["id"], 1)
-            execution = latest[0] if latest else {"workflow": workflow["name"], "status": "failed", "error": str(error)}
+            execution = {
+                "workflow_id": workflow["id"], "workflow": workflow["name"],
+                "status": "failed", "error": str(error),
+            }
             execution["run_source"] = run_source
             self.on_result(execution)
         else:

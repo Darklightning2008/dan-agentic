@@ -381,8 +381,10 @@ class TriggerRunnerTests(unittest.TestCase):
             def exec(self):
                 return self.No
 
-        with patch("dan_ui.QMessageBox", FakeMessageBox):
+        with patch("dan_ui.QMessageBox", FakeMessageBox), \
+                patch("dan_ui.dan_workflows.record_run_review") as audit:
             GraphWorkflowBuilderWindow._run(dummy)
+        self.assertEqual(audit.call_args.args[-2:], ("run", False))
 
         self.assertTrue(dialog_state["parent"])
         self.assertEqual(dialog_state["default"], QMessageBox.No)
