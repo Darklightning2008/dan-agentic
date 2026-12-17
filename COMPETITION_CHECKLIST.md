@@ -5,8 +5,8 @@ Keep an item open until it has verification evidence. Existing code below is a s
 ## P0 — Agentic intelligence
 
 - [ ] Autonomous goal understanding and planning — start with a typed request that needs clarification and produces a reviewable plan.
-- [ ] Multi-step tool execution — reuse the workflow graph runner. The baseline smoke test verified a manual trigger, input substitution, notification, and saved history.
-- [ ] Multi-agent delegation and coordination — build on specialist routing in dan_agents.py and verify a handoff with shared context.
+- [x] Multi-step tool execution — reuse the workflow graph runner. Verified 2026-12-17 with a disposable manual workflow: trigger input was substituted into a data step, passed into a notification step, and saved as a successful execution-history record. The workflow ran from a temporary home directory and made no persistent changes.
+- [x] Multi-agent delegation and coordination — verified 2026-12-17 with a temporary workflow handing a diagnostics result to a coding agent. The downstream task also received the original trigger input; AI responses were stubbed, so this confirms routing/context transfer, not model quality.
 - [ ] Result verification and self-correction — compare outputs with acceptance criteria and report corrections.
 - [ ] Automatic replanning after failure — preserve completed steps, bound retries, and obtain approval for newly proposed sensitive actions.
 - [ ] Live execution progress and task cancellation — publish step states and verify cancellation reaches running work.

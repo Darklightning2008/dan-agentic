@@ -622,6 +622,29 @@ class Brain(QObject):
         self.pending_email = None
         self._email_lock = threading.Lock()
 
+    @staticmethod
+    def _workflow_missing_details(task):
+        """Identify whether a workflow request specifies its trigger and outcome."""
+        value = re.sub(r"\s+", " ", str(task or "")).casefold().strip()
+        value = re.sub(
+            r"\b(?:create|build|make|draft|design)\s+(?:an?\s+)?(?:dan\s+)?"
+            r"(?:workflow|automation)\b", " ", value)
+        has_outcome = bool(re.search(
+            r"\b(?:summari[sz]e|extract|organize|sort|move|copy|rename|notify|email|send|"
+            r"write|generate|calculate|create|open|save|download|upload|check|monitor|collect|"
+            r"prepare|analy[sz]e|convert|compare|remind|store|archive|review)\w*\b", value))
+        has_trigger = bool(re.search(
+            r"\b(?:when|whenever|after|before|once|every|each|daily|weekly|monthly|hourly|"
+            r"manually|manual|on a schedule|on schedule|at \d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b"
+            r"|\b(?:file|folder|invoice|email)\s+(?:is\s+)?(?:added|created|changed|modified|received)\b",
+            value))
+        missing = []
+        if not has_trigger:
+            missing.append("trigger")
+        if not has_outcome:
+            missing.append("outcome")
+        return missing
+
     def open_app(self, name):
         name = name.strip().lower()
         try:
@@ -1420,12 +1443,52 @@ class Brain(QObject):
                 reply_callback(msg, mood, spoken)
             return True
 
+        def draft_workflow(task):
+            missing = self._workflow_missing_details(task)
+            if missing:
+                self.awaiting = {
+                    "kind": "workflow_goal",
+                    "task": task,
+                    "missing": missing,
+                    "until": time.time() + 180,
+                }
+                return say(
+                    "Before I draft the plan, what should start this workflow and what result should it produce? "
+                    "For invoice files, tell me where they appear and what you want done with them."
+                )
+            self.ui_action.emit("agent_workflow:" + json.dumps({"request": task}))
+            return say(
+                "I’m drafting a workflow plan for review. It won’t run until you review the graph and confirm a run."
+            )
+
         if self.awaiting and time.time() > self.awaiting["until"]:
             self.awaiting = None
         if self.awaiting and not img:                             # answer to a question DAN just asked
             aw, self.awaiting = self.awaiting, None
             if not t or re.match(r"^(?:cancel|never ?mind|forget it|nothing|stop|no)\b", t):
                 return say("Okay, cancelled.", "happy", "Cancelled.")
+            if aw["kind"] == "workflow_goal":
+                task = aw["task"] + "\nUser clarification: " + _clean_raw(raw)
+                missing = self._workflow_missing_details(task)
+                if missing:
+                    self.awaiting = {
+                        "kind": "workflow_goal",
+                        "task": task,
+                        "missing": missing,
+                        "until": time.time() + 180,
+                    }
+                    if missing == ["trigger"]:
+                        question = "What should start the workflow: a manual run, a schedule, or a file event?"
+                    elif missing == ["outcome"]:
+                        question = "What specific action or result should the workflow produce?"
+                    else:
+                        question = "I still need both the start condition and the outcome. What should trigger it, and what should it do?"
+                    return say(question)
+                self.ui_action.emit("agent_workflow:" + json.dumps({"request": task}))
+                return say(
+                    "Thanks. I’m drafting the clarified workflow as a plan for review. "
+                    "It won’t run until you review the graph and confirm a run."
+                )
             if aw["kind"] == "power":
                 if t not in ("yes", "yeah", "confirm", "confirmed", "do it"):
                     self.awaiting = aw
@@ -1484,9 +1547,7 @@ class Brain(QObject):
             if tool == "command_router":
                 return self.handle(task, img=None, img_mode=img_mode, reply_callback=reply_callback)
             if tool == "workflow_builder":
-                self.ui_action.emit("agent_workflow:" + json.dumps({"request": task}))
-                return say("Opening the workflow editor and drafting this with the Automation Agent. "
-                           "Review it before saving or enabling it.")
+                return draft_workflow(task)
             if tool == "project_builder":
                 self.ui_action.emit("project_builder:" + json.dumps({"request": task, "kind": "website", "generate": True}))
                 return say("The Coding Agent is building it now. Project Builder will show the complete source and a browser preview button when it finishes.")
@@ -1598,8 +1659,7 @@ class Brain(QObject):
             task = _clean_raw(raw)
             tool = dan_agents.tool_for_task(agent_id, task)
             if tool == "workflow_builder":
-                self.ui_action.emit("agent_workflow:" + json.dumps({"request": task}))
-                return say("The Automation Agent is drafting this in the workflow editor. Review the graph before saving or enabling it.")
+                return draft_workflow(task)
             if tool == "coding_assistant":
                 self.ui_action.emit("agent_coding:" + json.dumps({"request": task}))
                 return say("The Coding Agent is ready. Choose the file, review its proposed diff, then apply or roll back the edit.")
