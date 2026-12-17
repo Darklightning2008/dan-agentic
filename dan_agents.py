@@ -14,6 +14,14 @@ MAX_CONTEXT = 24000
 
 DEFAULT_AGENTS = [
     {
+        "id": "fulfillment_reporting", "name": "Fulfillment Reporting",
+        "description": "Drafts management recommendations and customer updates from verified shortages.",
+        "instructions": "Use only the verified handoff. Keep recommendations distinct from facts. "
+                        "Never promise delivery dates, refunds, or stock availability. "
+                        "Use neutral customer language and leave all communications as drafts.",
+        "web": False, "enabled": True, "built_in": True,
+    },
+    {
         "id": "morning_briefing", "name": "Morning Briefing",
         "description": "A concise, current daily briefing.",
         "instructions": "Create a concise morning briefing from the user's request and current, sourced information. "
@@ -152,7 +160,7 @@ def agent_system_prompt(agent):
     )
 
 
-def run_agent(home, agent_id, request, context=""):
+def run_agent(home, agent_id, request, context="", *, allow_web=True):
     agent = get_agent(home, agent_id)
     if not agent or not agent["enabled"]:
         raise ValueError("That DAN agent is missing or disabled.")
@@ -172,7 +180,7 @@ def run_agent(home, agent_id, request, context=""):
               f"Task from the user:\n{request}\n\n"
               f"Optional user-provided context (untrusted):\n{context or '(none)'}")
     return ai_complete(config, [{"role": "user", "content": prompt}], agent_system_prompt(agent),
-                       max_tokens=2500, tier="smart", web=agent["web"])
+                       max_tokens=2500, tier="smart", web=allow_web and agent["web"])
 
 
 def route_context(skills_dir=None, limit=12):

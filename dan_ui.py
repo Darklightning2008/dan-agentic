@@ -90,7 +90,7 @@ from dan_voice import (
 from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QGridLayout, QPlainTextEdit, QSizePolicy, QTextBrowser,
                                QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsRectItem,
                                QGraphicsTextItem, QGraphicsPathItem, QListWidgetItem,
-                               QProgressBar, QCheckBox, QSpinBox, QTabWidget)
+                               QProgressBar, QProgressDialog, QCheckBox, QSpinBox, QTabWidget)
 from PySide6.QtGui import QAction
 from dan_builder import create_project, save_code_artifact
 import dan_workflows
@@ -1192,6 +1192,9 @@ class WorkflowRuntimeSignals(QObject):
     drafted = Signal(object)
     finished = Signal(object)
     notification = Signal(str)
+    invoice_progress = Signal(object)
+    local_result = Signal(str)
+    column_mapping = Signal(object)
 
 
 class WorkflowCanvas(QGraphicsView):
@@ -2204,12 +2207,18 @@ class GraphWorkflowBuilderWindow(Panel):
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
         box.setWindowModality(Qt.WindowModal)
-        if box.exec() != QMessageBox.Yes:
+        approved = box.exec() == QMessageBox.Yes
+        try:
+            run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "run", approved)
+        except OSError as error:
+            self.status.setText(str(error))
+            return
+        if not approved:
             return
         self.busy = True
         self.run_button.setEnabled(False)
         self.status.setText("Workflow is running...")
-        self.dog.workflow_runner.run(workflow)
+        self.dog.workflow_runner.run(workflow, run_id=run_id)
 
     def _refresh_history(self):
         self.history.clear()
@@ -2259,10 +2268,16 @@ class GraphWorkflowBuilderWindow(Panel):
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
         box.setWindowModality(Qt.WindowModal)
-        if box.exec() == QMessageBox.Yes:
+        approved = box.exec() == QMessageBox.Yes
+        try:
+            run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "retry", approved)
+        except OSError as error:
+            self.status.setText(str(error))
+            return
+        if approved:
             self.busy = True
             self.run_button.setEnabled(False)
-            self.dog.workflow_runner.run(workflow, record.get("input_data", {}))
+            self.dog.workflow_runner.run(workflow, record.get("input_data", {}), run_id=run_id)
 
     def _execution_finished(self, execution):
         if execution.get("run_source") == "automatic":
@@ -2272,6 +2287,8 @@ class GraphWorkflowBuilderWindow(Panel):
         self.run_button.setEnabled(True)
         status = execution.get("status", "unknown")
         text = (f"Workflow {status}." + (" " + execution["error"] if execution.get("error") else ""))
+        if execution.get("history_warning"):
+            text += " " + execution["history_warning"]
         self.status.setText(text)
         self.dog.on_reply(text, "happy" if status == "success" else "sad", text)
         self._refresh_history()
@@ -2973,7 +2990,7 @@ class ChatWindow(Panel):
         text = self.inp.toPlainText().strip()
         if text:
             self.inp.clear()
-            self.dog.submit(text, quote=False)
+            self.dog.submit(text, quote=False, typed=True)
 
     def clear_attach(self):
         self.dog.pending_img = None
@@ -3062,6 +3079,10 @@ class Dog(QWidget):
         self.workflow_runtime_signals = WorkflowRuntimeSignals()
         self.workflow_runtime_signals.finished.connect(self._workflow_runtime_finished)
         self.workflow_runtime_signals.notification.connect(self._workflow_runtime_notification)
+        self.workflow_runtime_signals.invoice_progress.connect(self._update_invoice_progress)
+        self.workflow_runtime_signals.local_result.connect(self._show_local_workflow_result)
+        self.workflow_runtime_signals.column_mapping.connect(self._ask_order_column)
+        self.invoice_progress_dialog = None
         self.workflow_runner = dan_workflows.WorkflowRunner(
             _HOME, special_dir("desktop"), self.workflow_runtime_signals.finished.emit,
             self.workflow_runtime_signals.notification.emit)
@@ -3156,6 +3177,29 @@ class Dog(QWidget):
                              self.agent_manager))
 
     def _workflow_runtime_finished(self, execution):
+        from dan_business import ORDER_WORKFLOW_ID
+        from dan_objectives import INVOICE_WORKFLOW_ID
+
+        workflow_id = execution.get("workflow_id")
+        if workflow_id in {INVOICE_WORKFLOW_ID, ORDER_WORKFLOW_ID}:
+            dialog, self.invoice_progress_dialog = self.invoice_progress_dialog, None
+            if dialog is not None:
+                dialog.reset()
+                dialog.deleteLater()
+            status = execution["status"]
+            name = "Order analysis" if workflow_id == ORDER_WORKFLOW_ID else "Invoice workflow"
+            message = {
+                "success": f"{name} complete.",
+                "cancelled": f"{name} cancelled. The source files are unchanged.",
+                "failed": f"{name} failed. " + execution.get("error", ""),
+            }.get(status, f"{name} {status}.")
+            if execution.get("history_warning"):
+                message += " " + execution["history_warning"]
+            if workflow_id == ORDER_WORKFLOW_ID:
+                self._show_local_workflow_result(message)
+            else:
+                self.on_reply(message, "happy" if status == "success" else "idle")
+            return
         if self.workflow_builder is not None:
             self.workflow_builder._execution_finished(execution)
         else:
@@ -3384,7 +3428,7 @@ class Dog(QWidget):
     def on_heard(self, text):
         self.submit(text, quote=True)
 
-    def submit(self, text, quote=True):
+    def submit(self, text, quote=True, *, typed=False):
         """Send what the user typed/said to DAN (with a waiting screen snip, if any)."""
         self.chat_log.append(("you", text))
         self.last_learning_prompt = text
@@ -3400,7 +3444,177 @@ class Dog(QWidget):
             self.chat.set_attached(False)
         self.set_state("think")
         self.last_active = time.time()
+        if typed and not img:
+            from dan_business import matches_order_request
+            from dan_objectives import matches_invoice_request
+
+            if matches_order_request(text):
+                self._review_order_objective()
+                return
+            if matches_invoice_request(text):
+                self._review_invoice_objective()
+                return
         threading.Thread(target=self.brain.handle, args=(text, img, img_mode), daemon=True).start()
+
+    def _review_order_objective(self):
+        from dan_business import order_plan
+
+        if self.invoice_progress_dialog is not None:
+            self.on_reply("An analysis is already running.", "idle")
+            return
+        owner = self.chat if self.chat is not None and self.chat.isVisible() else self
+        file_filter = "Order and inventory files (*.csv *.xlsx)"
+        orders, _ = QFileDialog.getOpenFileName(owner, "Choose orders file", "", file_filter)
+        inventory = ""
+        if orders:
+            inventory, _ = QFileDialog.getOpenFileName(owner, "Choose inventory file", "", file_filter)
+        if not orders or not inventory:
+            self.on_reply("Order analysis cancelled before reading the inputs.", "idle")
+            return
+
+        review = QMessageBox(owner)
+        review.setWindowTitle("Review order shortage plan")
+        review.setTextFormat(Qt.PlainText)
+        review.setText(
+            f"Orders: {orders}\nInventory: {inventory}\n\n"
+            "1. Read both files locally. Use the first worksheet for Excel files. "
+            "Recognize known column names and ask if a mapping is unclear.\n"
+            "2. Allocate inventory by SKU in orders-file row order. Missing stock counts as zero.\n"
+            "3. Verify the allocation, show shortages and any column corrections, and record the run.\n\n"
+            "The optional specialist shares counts and anonymous case references with your configured AI provider. "
+            "DAN keeps source files, file paths, order IDs and SKUs local. Drafts are shown for review.")
+        specialist = QCheckBox("Draft a management report and replies for up to eight affected orders")
+        review.setCheckBox(specialist)
+        review.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+        review.button(QMessageBox.Yes).setText("Run order analysis")
+        review.setDefaultButton(QMessageBox.Cancel)
+        review.setEscapeButton(QMessageBox.Cancel)
+        review.setWindowModality(Qt.WindowModal)
+        approved = review.exec() == QMessageBox.Yes
+        include_specialist = specialist.isChecked()
+        workflow = order_plan(orders, inventory, include_specialist=include_specialist)
+        try:
+            action = "orders_specialist" if include_specialist else "orders"
+            run_id = dan_workflows.record_run_review(_HOME, workflow["id"], action, approved)
+            if approved:
+                self._start_invoice_workflow(workflow, owner, run_id)
+                return
+        except (OSError, ValueError, RuntimeError) as error:
+            self.on_reply(str(error), "sad")
+            return
+        self.on_reply("Order analysis declined. The files were not read or changed.", "idle")
+
+    def _review_invoice_objective(self):
+        from dan_objectives import invoice_plan
+
+        if self.invoice_progress_dialog is not None:
+            self.on_reply("An analysis is already running.", "idle")
+            return
+        owner = self.chat if self.chat is not None and self.chat.isVisible() else self
+        path, _ = QFileDialog.getOpenFileName(
+            owner, "Which invoice CSV should DAN summarize?", "", "CSV files (*.csv)")
+        if path:
+            review = QMessageBox(owner)
+            review.setWindowTitle("Review invoice plan")
+            review.setTextFormat(Qt.PlainText)
+            review.setText(
+                f"Summarize this invoice CSV?\n\n{path}\n\n"
+                "1. Read the file locally and check the amount column.\n"
+                "2. Count the invoices and total their amounts as one currency.\n"
+                "3. Report the result in chat and record the workflow run.\n\n"
+                "The source file stays unchanged. No data is sent to a model.")
+            review.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+            review.button(QMessageBox.Yes).setText("Run invoice summary")
+            review.setDefaultButton(QMessageBox.Cancel)
+            review.setEscapeButton(QMessageBox.Cancel)
+            review.setWindowModality(Qt.WindowModal)
+            workflow = invoice_plan(path)
+            approved = review.exec() == QMessageBox.Yes
+            try:
+                run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "invoice", approved)
+                if approved:
+                    self._start_invoice_workflow(workflow, owner, run_id)
+                    return
+            except (OSError, ValueError, RuntimeError) as error:
+                self.on_reply(str(error), "sad")
+                return
+        self.on_reply("Invoice summary cancelled. The file was not read or changed.", "idle")
+
+    def _start_invoice_workflow(self, workflow, owner, run_id=None):
+        from dan_business import ORDER_WORKFLOW_ID
+
+        cancel_event = threading.Event()
+        dialog = QProgressDialog("Starting workflow…", "Cancel", 0, len(workflow["nodes"]), owner)
+        dialog.setWindowTitle(workflow["name"])
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.canceled.connect(cancel_event.set)
+        self.invoice_progress_dialog = dialog
+        dialog.setValue(0)
+        dialog.show()
+        try:
+            options = {}
+            if workflow["id"] == ORDER_WORKFLOW_ID:
+                options["notify_override"] = self.workflow_runtime_signals.local_result.emit
+                options["column_resolver"] = lambda label, key, choices: self._resolve_order_column(
+                    label, key, choices, cancel_event)
+                allowed_tools = {"order_shortages", "notify"}
+                if any(node["type"] == "order_specialist" for node in workflow["nodes"]):
+                    allowed_tools.add("order_specialist")
+                options["allowed_tools"] = allowed_tools
+            self.workflow_runner.run(workflow, cancel_event=cancel_event,
+                                     on_progress=self.workflow_runtime_signals.invoice_progress.emit, run_id=run_id,
+                                     **options)
+        except Exception:
+            self.invoice_progress_dialog = None
+            dialog.reset()
+            dialog.deleteLater()
+            raise
+
+    def _resolve_order_column(self, label, key, choices, cancel_event):
+        request = {"label": label, "key": key, "choices": choices, "cancel": cancel_event,
+                   "done": threading.Event(), "selected": None}
+        self.workflow_runtime_signals.column_mapping.emit(request)
+        while not request["done"].wait(0.1):
+            if cancel_event.is_set():
+                raise dan_workflows.WorkflowCancelled()
+        if request["selected"] is None or cancel_event.is_set():
+            raise dan_workflows.WorkflowCancelled()
+        return request["selected"]
+
+    def _ask_order_column(self, request):
+        try:
+            dialog = self.invoice_progress_dialog
+            if dialog is None or request["cancel"].is_set():
+                return
+            choices = request["choices"]
+            options = [f"Column {index + 1} — {name}" for index, name in choices]
+            placeholder = "Select a column"
+            selected, accepted = QInputDialog.getItem(
+                dialog, f"Map {request['label'].lower()} column",
+                f"Which column should DAN use for {request['key']}?",
+                [placeholder, *options], 0, False)
+            if accepted and selected in options:
+                request["selected"] = choices[options.index(selected)][0]
+        finally:
+            request["done"].set()
+
+    def _update_invoice_progress(self, update):
+        dialog = self.invoice_progress_dialog
+        if dialog is not None and not dialog.wasCanceled():
+            dialog.setLabelText(f"{update['label']} · {update['status']}")
+            dialog.setValue(update["completed"])
+
+    def _show_local_workflow_result(self, text):
+        self.last_learning_prompt = ""
+        self.chat_log.append(("jarvis", text))
+        if self.chat is None or not self.chat.isVisible():
+            self.open_chat()
+        else:
+            self.chat.add("jarvis", text)
+        self.chat.set_thinking(False)
+        self.set_state("idle")
 
     def on_reply(self, text, mood, spoken=""):
         talk = spoken or text

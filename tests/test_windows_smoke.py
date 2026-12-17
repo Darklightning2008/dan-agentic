@@ -2,12 +2,37 @@ import hashlib
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import dan_coding
 
 
 class WindowsSmokeTests(unittest.TestCase):
+    def test_rollback_preserves_changes_made_after_apply(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root, "smoke.py")
+            backup_dir = Path(root, "backups")
+            original = b"value = 1\n"
+            newer = b"value = 3\n"
+            source.write_bytes(original)
+            proposal = {
+                "path": str(source),
+                "original_hash": hashlib.sha256(original).hexdigest(),
+                "content": "value = 2\n",
+                "encoding": "utf-8",
+                "language": "Python",
+            }
+            record = dan_coding.apply_edit(proposal, str(backup_dir))
+            self.assertEqual((backup_dir / record["backup"]).read_bytes(), original)
+            source.write_bytes(newer)
+
+            with self.assertRaisesRegex(RuntimeError, "Rollback stopped"):
+                dan_coding.rollback_edit(record["id"], str(backup_dir))
+
+            self.assertEqual(source.read_bytes(), newer)
+            self.assertFalse(dan_coding.edit_history(str(backup_dir))[-1]["rolled_back"])
+
     def test_coding_diff_apply_backup_and_rollback_with_synthetic_file(self):
         with tempfile.TemporaryDirectory() as root:
             source = os.path.join(root, "smoke.py")
