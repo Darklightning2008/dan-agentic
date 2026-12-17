@@ -17,7 +17,7 @@ Keep an item open until it has verification evidence. Existing code below is a s
 - [ ] Secure API credential storage — verify credential storage paths and review the Git snapshot before pushing.
 - [ ] Tool permission controls — verify permissions at the point of execution.
 - [ ] Execution history and audit logs — build on workflow execution records and verify approval, failure, and cancellation records.
-- [ ] File backup and rollback — verify the existing coding tool's backup and restore flow with disposable files.
+- [x] File backup and rollback — disposable-file regressions verify backup creation, successful restore, and refusal to overwrite newer edits. Run `python -m unittest discover -s tests -p test_windows_smoke.py -v`. Visible review and confirmation are covered separately by the human approval item.
 
 ## P1 — Business capabilities
 
