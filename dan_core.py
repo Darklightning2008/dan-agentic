@@ -634,8 +634,8 @@ class Brain(QObject):
             r"(?:workflow|automation)\b", " ", value)
         has_outcome = bool(re.search(
             r"\b(?:summari[sz]e|extract|organize|sort|move|copy|rename|notify|email|send|"
-            r"write|generate|calculate|create|open|save|download|upload|check|monitor|collect|"
-            r"prepare|analy[sz]e|convert|compare|remind|store|archive|review)\w*\b", value))
+            r"write|generate|calculate|create|open|show|display|wait|alert|tell|report|save|download|upload|"
+            r"check|monitor|collect|prepare|analy[sz]e|convert|compare|remind|store|archive|review)\w*\b", value))
         has_trigger = bool(re.search(
             r"\b(?:when|whenever|after|before|once|every|each|daily|weekly|monthly|hourly|"
             r"manually|manual|on a schedule|on schedule|at \d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b"
