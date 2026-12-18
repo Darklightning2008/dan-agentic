@@ -2295,6 +2295,594 @@ class GraphWorkflowBuilderWindow(Panel):
         self._refresh_history()
 
 
+class SimpleWorkflowComposerWindow(Panel):
+    """Compact workflow composer with ordered steps and no graph canvas."""
+
+    ACTIONS = (
+        ("Show a notification", "notify"),
+        ("Open a website", "open_url"),
+        ("Create a Desktop folder", "create_folder"),
+        ("Wait", "wait"),
+        ("Summarize invoice CSV", "invoice_summary"),
+        ("Compare orders with inventory", "order_shortages"),
+    )
+
+    def __init__(self, dog):
+        super().__init__("DAN AUTOMATIONS", (760, 760), "workflow_simple")
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, False)
+        self.dog = dog
+        self.workflows = dan_workflows.load_workflows(_HOME)
+        self.workflow = dan_workflows.new_workflow()
+        self.trigger_node = copy.deepcopy(self.workflow["nodes"][0])
+        self.step_nodes = []
+        self.read_only = False
+        self.busy = False
+        self._loaded_id = None
+        self._saved_snapshot = copy.deepcopy(self.workflow)
+        self.signals = WorkflowRuntimeSignals()
+        self.signals.drafted.connect(self._drafted)
+
+        self.body.addWidget(QLabel("Create a small automation. Describe the result, review the steps, then save or run it."))
+        saved_row = QHBoxLayout()
+        saved_row.addWidget(QLabel("Saved workflows"))
+        self.saved = QComboBox()
+        self.saved.currentIndexChanged.connect(self._load_selected)
+        saved_row.addWidget(self.saved, 1)
+        self.new_button = QPushButton("New")
+        self.new_button.clicked.connect(self._new_workflow)
+        saved_row.addWidget(self.new_button)
+        self.body.addLayout(saved_row)
+
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Name this workflow")
+        self.body.addWidget(self.name)
+
+        self.request = QPlainTextEdit()
+        self.request.setPlaceholderText("Describe what should happen, in order. Example: Summarize my invoice CSV and show the total.")
+        self.request.setMaximumHeight(76)
+        self.body.addWidget(self.request)
+        self.draft_button = QPushButton("Draft steps with DAN")
+        self.draft_button.setProperty("accent", True)
+        self.draft_button.clicked.connect(self._draft_workflow)
+        self.body.addWidget(self.draft_button, 0, Qt.AlignRight)
+
+        trigger_row = QHBoxLayout()
+        trigger_row.addWidget(QLabel("Start"))
+        self.trigger_choice = QComboBox()
+        for label, kind in (("Manually", "manual_trigger"), ("On a schedule", "schedule_trigger"),
+                            ("When a file changes", "file_trigger")):
+            self.trigger_choice.addItem(label, kind)
+        trigger_row.addWidget(self.trigger_choice)
+        self.trigger_summary = QLabel()
+        self.trigger_summary.setWordWrap(True)
+        trigger_row.addWidget(self.trigger_summary, 1)
+        self.trigger_button = QPushButton("Set start")
+        self.trigger_button.clicked.connect(self._configure_trigger)
+        trigger_row.addWidget(self.trigger_button)
+        self.body.addLayout(trigger_row)
+
+        self.body.addWidget(QLabel("Steps · DAN runs these in order"))
+        self.steps = QListWidget()
+        self.steps.setMinimumHeight(150)
+        self.steps.itemDoubleClicked.connect(lambda _item: self._edit_step())
+        self.body.addWidget(self.steps, 1)
+        step_row = QHBoxLayout()
+        self.action_choice = QComboBox()
+        for label, kind in self.ACTIONS:
+            self.action_choice.addItem(label, kind)
+        step_row.addWidget(self.action_choice, 1)
+        self.add_button = QPushButton("Add step")
+        self.add_button.clicked.connect(self._add_step)
+        step_row.addWidget(self.add_button)
+        for label, callback in (("Edit", self._edit_step), ("Up", lambda: self._move_step(-1)),
+                                ("Down", lambda: self._move_step(1)), ("Remove", self._remove_step)):
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            step_row.addWidget(button)
+        self.body.addLayout(step_row)
+
+        self.history = QListWidget()
+        self.history.setMaximumHeight(90)
+        self.history.itemDoubleClicked.connect(self._show_run)
+        self.body.addWidget(QLabel("Recent runs · double-click for details"))
+        self.body.addWidget(self.history)
+
+        action_row = QHBoxLayout()
+        self.save_button = QPushButton("Save disabled")
+        self.save_button.clicked.connect(self._save)
+        action_row.addWidget(self.save_button)
+        self.enable_button = QPushButton("Enable schedule")
+        self.enable_button.clicked.connect(self._toggle_enabled)
+        action_row.addWidget(self.enable_button)
+        self.run_button = QPushButton("Review and run")
+        self.run_button.setProperty("accent", True)
+        self.run_button.clicked.connect(self._run)
+        action_row.addWidget(self.run_button)
+        self.body.addLayout(action_row)
+        self.status = QLabel("Nothing runs until you review and confirm a run.")
+        self.status.setWordWrap(True)
+        self.body.addWidget(self.status)
+
+        self._refresh_saved()
+        self._render()
+
+    def _refresh_saved(self, select_id=None):
+        self.workflows = dan_workflows.load_workflows(_HOME)
+        self.saved.blockSignals(True)
+        self.saved.clear()
+        self.saved.addItem("New workflow", None)
+        selected = 0
+        for index, item in enumerate(self.workflows, 1):
+            state = "Enabled" if item.get("enabled") else "Disabled"
+            self.saved.addItem(f"{item['name']} · {state}", item["id"])
+            if item["id"] == select_id or (select_id is None and item["id"] == self._loaded_id):
+                selected = index
+        self.saved.setCurrentIndex(selected)
+        self.saved.blockSignals(False)
+
+    def _load_selected(self, index):
+        workflow_id = self.saved.itemData(index)
+        if not workflow_id:
+            return
+        if workflow_id == self._loaded_id:
+            return
+        workflow = next((item for item in self.workflows if item["id"] == workflow_id), None)
+        if workflow is None:
+            return
+        if self._is_dirty() and not self._confirm_discard("open another workflow"):
+            self._refresh_saved(self._loaded_id)
+            return
+        self._load_workflow(workflow)
+
+    def _load_workflow(self, workflow):
+        self.workflow = copy.deepcopy(workflow)
+        self._loaded_id = workflow["id"]
+        self._saved_snapshot = copy.deepcopy(self.workflow)
+        triggers = [node for node in self.workflow["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES]
+        self.trigger_node = copy.deepcopy(triggers[0])
+        ordered, linear = self._ordered_nodes(self.workflow)
+        self.step_nodes = [copy.deepcopy(node) for node in ordered if node["type"] not in dan_workflows.TRIGGER_TYPES]
+        supported = {kind for _, kind in self.ACTIONS}
+        self.read_only = not linear or any(node["type"] not in supported for node in self.step_nodes)
+        self.name.setText(self.workflow["name"])
+        self._render()
+        self._refresh_history()
+        self.status.setText("This saved workflow is available for review and run." if not self.read_only else
+                            "This older workflow has advanced steps. It is preserved and can be run unchanged; "
+                            "create a new workflow to edit its steps in this simple view.")
+
+    @staticmethod
+    def _ordered_nodes(workflow):
+        nodes = {node["id"]: node for node in workflow["nodes"]}
+        incoming = {node_id: 0 for node_id in nodes}
+        outgoing = {node_id: [] for node_id in nodes}
+        for edge in workflow["edges"]:
+            incoming[edge["to"]] += 1
+            outgoing[edge["from"]].append(edge)
+        ready = [node_id for node_id, count in incoming.items() if count == 0]
+        ordered = []
+        while ready:
+            node_id = ready.pop(0)
+            ordered.append(nodes[node_id])
+            for edge in outgoing[node_id]:
+                incoming[edge["to"]] -= 1
+                if incoming[edge["to"]] == 0:
+                    ready.append(edge["to"])
+        trigger = next((node for node in workflow["nodes"]
+                        if node["type"] in dan_workflows.TRIGGER_TYPES), None)
+        linear = (len(ordered) == len(nodes) and trigger is not None
+                  and len(workflow["edges"]) == max(0, len(nodes) - 1)
+                  and all(edge["port"] == "main" for edge in workflow["edges"])
+                  and all(len(edges) <= 1 for edges in outgoing.values())
+                  and all(count <= 1 for count in incoming.values()))
+        return ordered, linear
+
+    def _new_workflow(self):
+        if self.busy:
+            return
+        if self._is_dirty() and not self._confirm_discard("start a new workflow"):
+            self._refresh_saved(self._loaded_id)
+            return
+        self.workflow = dan_workflows.new_workflow()
+        self.trigger_node = copy.deepcopy(self.workflow["nodes"][0])
+        self.step_nodes = []
+        self._loaded_id = None
+        self._saved_snapshot = copy.deepcopy(self.workflow)
+        self.read_only = False
+        self.name.setText(self.workflow["name"])
+        self.request.clear()
+        self._refresh_saved()
+        self._render()
+        self._refresh_history()
+        self.status.setText("New workflow. Describe it or add steps below.")
+
+    def _render(self):
+        self.steps.clear()
+        for index, node in enumerate(self.step_nodes, 1):
+            try:
+                description = dan_workflows.node_description(node)
+            except (KeyError, TypeError):
+                description = "Needs configuration"
+            self.steps.addItem(f"{index}. {node.get('label', 'Step')} · {description}")
+        trigger_index = self.trigger_choice.findData(self.trigger_node.get("type"))
+        self.trigger_choice.blockSignals(True)
+        self.trigger_choice.setCurrentIndex(max(0, trigger_index))
+        self.trigger_choice.blockSignals(False)
+        self.trigger_summary.setText(dan_workflows.node_description(self.trigger_node))
+        self._set_editing_enabled(not self.read_only and not self.busy)
+        self.enable_button.setText("Disable schedule" if self.workflow.get("enabled") else "Enable schedule")
+        self.enable_button.setEnabled(self.trigger_node.get("type") != "manual_trigger"
+                                      and not self.read_only and not self.busy)
+
+    def _set_editing_enabled(self, enabled):
+        enabled = enabled and not bool(self.workflow.get("enabled"))
+        for widget in (self.name, self.trigger_choice, self.trigger_button, self.steps,
+                       self.action_choice, self.add_button, self.save_button):
+            widget.setEnabled(enabled)
+        # Drafting a replacement remains possible for a saved advanced workflow.
+        self.draft_button.setEnabled(not self.busy)
+        self.run_button.setEnabled(not self.busy)
+
+    def _draft_workflow(self):
+        request = self.request.toPlainText().strip()
+        if self.busy:
+            self.status.setText("Wait for the current draft or run to finish.")
+            return
+        if self.workflow.get("enabled"):
+            self.status.setText("Disable this automation before replacing it with a new draft.")
+            return
+        if not request:
+            self.status.setText("Describe what should happen first.")
+            return
+        if not self.read_only and self._is_dirty() and not self._confirm_replace():
+            return
+        self.busy = True
+        self.draft_button.setEnabled(False)
+        self.status.setText("DAN is preparing a short, ordered step list…")
+
+        def draft():
+            try:
+                result = dan_workflows.generate_simple_workflow(request)
+            except Exception as error:
+                result = {"error": str(error)}
+            self.signals.drafted.emit(result)
+
+        threading.Thread(target=draft, daemon=True, name="dan-simple-workflow-draft").start()
+
+    def _drafted(self, workflow):
+        self.busy = False
+        if isinstance(workflow, dict) and workflow.get("error"):
+            self.status.setText(workflow["error"])
+            self._render()
+            return
+        self.workflow = copy.deepcopy(workflow)
+        triggers = [node for node in workflow["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES]
+        self.trigger_node = copy.deepcopy(triggers[0])
+        ordered, _ = self._ordered_nodes(workflow)
+        self.step_nodes = [copy.deepcopy(node) for node in ordered if node["type"] not in dan_workflows.TRIGGER_TYPES]
+        self._loaded_id = None
+        self._saved_snapshot = None
+        self.read_only = False
+        self.name.setText(workflow["name"])
+        self._render()
+        self.status.setText(f"Draft ready: {len(self.step_nodes)} ordered steps. Review, edit, then save or run.")
+        self._refresh_saved()
+        self._refresh_history()
+
+    def _confirm_replace(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("Replace current workflow")
+        box.setText("Replace the unsaved workflow with a new AI draft?")
+        box.setInformativeText("The current steps have not been saved.")
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.button(QMessageBox.Yes).setText("Replace draft")
+        box.button(QMessageBox.No).setText("Keep editing")
+        box.setDefaultButton(QMessageBox.No)
+        return box.exec() == QMessageBox.Yes
+
+    def _configure_trigger(self):
+        if self.read_only:
+            return
+        kind = self.trigger_choice.currentData()
+        old = self.trigger_node
+        node = dan_workflows.node_default(kind, old.get("id", "trigger"))
+        if kind == "manual_trigger":
+            node["config"] = {}
+        elif kind == "schedule_trigger":
+            mode, ok = QInputDialog.getItem(self, "Choose schedule", "Run:",
+                                            ["Every interval", "Daily at a time"], 0, False)
+            if not ok:
+                self._render()
+                return
+            if mode == "Daily at a time":
+                value, ok = QInputDialog.getText(self, "Daily schedule", "Local time (24-hour HH:MM):",
+                                                 text="09:00")
+                if not ok:
+                    self._render()
+                    return
+                node["config"] = {"schedule_type": "daily", "time": value.strip()}
+            else:
+                value, ok = QInputDialog.getInt(self, "Schedule interval", "Run every N minutes:", 60, 1, 10080)
+                if not ok:
+                    self._render()
+                    return
+                node["config"] = {"interval_minutes": value}
+        else:
+            path = QFileDialog.getExistingDirectory(self, "Choose folder to watch")
+            if not path:
+                self._render()
+                return
+            pattern, ok = QInputDialog.getText(self, "File pattern", "File name pattern:", text="*.csv")
+            if not ok:
+                self._render()
+                return
+            event, ok = QInputDialog.getItem(self, "File event", "Start when a file is:",
+                                             ["created", "modified"], 0, False)
+            if not ok:
+                self._render()
+                return
+            node["config"] = {"path": path, "pattern": pattern.strip(), "event": event}
+        try:
+            self.trigger_node = dan_workflows.validate_workflow({
+                "name": "Trigger check", "nodes": [node], "edges": []
+            })["nodes"][0]
+            self._build_workflow()
+        except ValueError as error:
+            self.trigger_node = old
+            self.status.setText(str(error))
+        self._render()
+
+    def _step_config(self, kind, current=None):
+        current = current or {}
+        if kind == "open_url":
+            value, ok = QInputDialog.getText(self, "Open a website", "Website URL:",
+                                             text=current.get("url", "https://"))
+            return {"url": value.strip()} if ok else None
+        if kind == "create_folder":
+            value, ok = QInputDialog.getText(self, "Create a Desktop folder", "Folder name:",
+                                             text=current.get("name", "New folder"))
+            return {"name": value.strip()} if ok else None
+        if kind == "wait":
+            value, ok = QInputDialog.getInt(self, "Wait", "Seconds:", int(current.get("seconds", 5)), 1, 900)
+            return {"seconds": value} if ok else None
+        if kind == "notify":
+            value, ok = QInputDialog.getText(self, "Show a notification", "Message:",
+                                             text=current.get("message", "Workflow complete"))
+            return {"message": value.strip()} if ok else None
+        if kind == "invoice_summary":
+            path, _ = QFileDialog.getOpenFileName(self, "Choose invoice CSV", current.get("path", ""),
+                                                  "CSV files (*.csv)")
+            return {"path": path} if path else None
+        if kind == "order_shortages":
+            orders, _ = QFileDialog.getOpenFileName(self, "Choose orders file", current.get("orders", ""),
+                                                    "CSV/XLSX files (*.csv *.xlsx)")
+            if not orders:
+                return None
+            inventory, _ = QFileDialog.getOpenFileName(self, "Choose inventory file",
+                                                       current.get("inventory", ""),
+                                                       "CSV/XLSX files (*.csv *.xlsx)")
+            return {"orders": orders, "inventory": inventory} if inventory else None
+        return None
+
+    def _add_step(self):
+        if self.read_only:
+            return
+        kind = self.action_choice.currentData()
+        config = self._step_config(kind)
+        if config is None:
+            return
+        node = dan_workflows.node_default(kind, "step_" + uuid.uuid4().hex[:10])
+        node["config"] = config
+        self.step_nodes.append(node)
+        self._render()
+        self.steps.setCurrentRow(len(self.step_nodes) - 1)
+
+    def _edit_step(self):
+        index = self.steps.currentRow()
+        if self.read_only or not 0 <= index < len(self.step_nodes):
+            return
+        node = self.step_nodes[index]
+        config = self._step_config(node["type"], node.get("config"))
+        if config is None:
+            return
+        node["config"] = config
+        try:
+            self._build_workflow()
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
+        self._render()
+        self.steps.setCurrentRow(index)
+
+    def _remove_step(self):
+        index = self.steps.currentRow()
+        if not self.read_only and 0 <= index < len(self.step_nodes):
+            self.step_nodes.pop(index)
+            self._render()
+
+    def _move_step(self, offset):
+        index = self.steps.currentRow()
+        target = index + offset
+        if self.read_only or not (0 <= index < len(self.step_nodes) and 0 <= target < len(self.step_nodes)):
+            return
+        self.step_nodes[index], self.step_nodes[target] = self.step_nodes[target], self.step_nodes[index]
+        self._render()
+        self.steps.setCurrentRow(target)
+
+    def _build_workflow(self):
+        if self.read_only:
+            return copy.deepcopy(self.workflow)
+        name = self.name.text().strip()
+        nodes = [copy.deepcopy(self.trigger_node)] + [copy.deepcopy(node) for node in self.step_nodes]
+        edges = [{"from": nodes[index - 1]["id"], "to": nodes[index]["id"], "port": "main"}
+                 for index in range(1, len(nodes))]
+        workflow = {"id": self.workflow.get("id") or uuid.uuid4().hex, "name": name,
+                    "enabled": bool(self.workflow.get("enabled")), "nodes": nodes, "edges": edges}
+        checked = dan_workflows.validate_workflow(workflow)
+        trigger = next(node for node in checked["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES)
+        if (trigger["type"] != "manual_trigger"
+                and any(node["type"] in {"invoice_summary", "order_shortages"} for node in checked["nodes"])):
+            raise ValueError("Invoice and order analysis workflows must start manually.")
+        return checked
+
+    def _is_dirty(self):
+        if self._saved_snapshot is None:
+            return True
+        if self.read_only:
+            return False
+        try:
+            return self._build_workflow() != self._saved_snapshot
+        except ValueError:
+            return True
+
+    def _confirm_discard(self, action):
+        box = QMessageBox(self)
+        box.setWindowTitle("Unsaved workflow")
+        box.setIcon(QMessageBox.Warning)
+        box.setText(f"Discard unsaved changes and {action}?")
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.button(QMessageBox.Yes).setText("Discard")
+        box.button(QMessageBox.No).setText("Keep editing")
+        box.setDefaultButton(QMessageBox.No)
+        return box.exec() == QMessageBox.Yes
+
+    def _save(self):
+        try:
+            workflow = self._build_workflow()
+            if self.read_only:
+                self.status.setText("This advanced workflow is read-only in the simple editor.")
+                return False
+            duplicate = next((item for item in self.workflows
+                              if item["name"].casefold() == workflow["name"].casefold()
+                              and item["id"] != self._loaded_id), None)
+            if duplicate:
+                raise ValueError(f"A workflow named '{workflow['name']}' already exists.")
+            updated = copy.deepcopy(self.workflows)
+            existing = next((index for index, item in enumerate(updated)
+                             if item["id"] == self._loaded_id), None)
+            if existing is None:
+                updated.append(workflow)
+            else:
+                updated[existing] = workflow
+            self.workflows = dan_workflows.save_workflows(_HOME, updated)
+            self.workflow = workflow
+            self._loaded_id = workflow["id"]
+            self._saved_snapshot = copy.deepcopy(workflow)
+            self._refresh_saved(workflow["id"])
+            self._render()
+            self._refresh_history()
+            self.status.setText(f"Saved '{workflow['name']}' as a disabled workflow.")
+            return True
+        except (ValueError, OSError) as error:
+            self.status.setText(str(error))
+            return False
+
+    def _toggle_enabled(self):
+        try:
+            workflow = self._build_workflow()
+            trigger = next(node for node in workflow["nodes"]
+                           if node["type"] in dan_workflows.TRIGGER_TYPES)
+            if trigger["type"] == "manual_trigger":
+                self.status.setText("Manual workflows don’t need enabling.")
+                return
+            if workflow.get("enabled"):
+                workflow["enabled"] = False
+            else:
+                details = "\n".join(dan_workflows.node_description(node) for node in workflow["nodes"])
+                box = QMessageBox(self)
+                box.setWindowTitle("Enable automation")
+                box.setIcon(QMessageBox.Warning)
+                box.setText(f"Enable '{workflow['name']}'?")
+                box.setInformativeText("DAN will start it from the configured schedule or watched folder. Review the steps first.")
+                box.setDetailedText(details)
+                box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+                box.button(QMessageBox.Yes).setText("Enable automation")
+                box.button(QMessageBox.No).setText("Cancel")
+                box.setDefaultButton(QMessageBox.No)
+                if box.exec() != QMessageBox.Yes:
+                    return
+                workflow["enabled"] = True
+            self.workflow = workflow
+            self._loaded_id = workflow["id"]
+            self._save()
+        except (ValueError, OSError) as error:
+            self.status.setText(str(error))
+
+    def _run(self):
+        if self.busy:
+            self.status.setText("A workflow is already running.")
+            return
+        try:
+            workflow = self._build_workflow()
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
+        if not any(node["type"] not in dan_workflows.TRIGGER_TYPES for node in workflow["nodes"]):
+            self.status.setText("Add at least one step before running this workflow.")
+            return
+        details = "\n".join(f"{index}. {dan_workflows.node_description(node)}"
+                            for index, node in enumerate(workflow["nodes"], 0)
+                            if node["type"] not in dan_workflows.TRIGGER_TYPES)
+        box = QMessageBox(self)
+        box.setWindowTitle("Review workflow run")
+        box.setIcon(QMessageBox.Question)
+        box.setText(f"Run '{workflow['name']}' now?")
+        box.setInformativeText("Check the ordered actions below. Nothing runs until you confirm.")
+        box.setDetailedText(details)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.button(QMessageBox.Yes).setText("Run workflow")
+        box.button(QMessageBox.No).setText("Cancel")
+        box.setDefaultButton(QMessageBox.No)
+        box.setEscapeButton(QMessageBox.No)
+        if box.exec() != QMessageBox.Yes:
+            try:
+                dan_workflows.record_run_review(_HOME, workflow["id"], "run", False)
+            except OSError as error:
+                self.status.setText(str(error))
+            else:
+                self.status.setText("Run cancelled. Nothing was executed.")
+            return
+        try:
+            run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "run", True)
+        except OSError as error:
+            self.status.setText(str(error))
+            return
+        self.busy = True
+        self.run_button.setEnabled(False)
+        self.status.setText("Workflow is running…")
+        self.dog.workflow_runner.run(workflow, run_id=run_id)
+
+    def _refresh_history(self):
+        self.history.clear()
+        for execution in dan_workflows.execution_history(_HOME, self.workflow.get("id"), 8):
+            when = time.strftime("%d %b %H:%M", time.localtime(execution.get("started", 0)))
+            self.history.addItem(f"{when} · {execution.get('status', 'unknown')} · "
+                                 f"{execution.get('error', '')[:70]}")
+
+    def _show_run(self, item):
+        label = item.text()
+        QMessageBox.information(self, "Workflow run", label)
+
+    def _execution_finished(self, execution):
+        if execution.get("run_source") == "automatic":
+            self._refresh_history()
+            return
+        self.busy = False
+        status = execution.get("status", "unknown")
+        message = f"Workflow {status}." + (" " + execution["error"] if execution.get("error") else "")
+        self.status.setText(message)
+        self.run_button.setEnabled(True)
+        self.dog.on_reply(message, "happy" if status == "success" else "sad", message)
+        self._refresh_history()
+
+    def closeEvent(self, event):
+        if self.busy:
+            event.ignore()
+            self.showMinimized()
+            return
+        event.accept()
+
+
 class N8nSignals(QObject):
     drafted = Signal(object)
     completed = Signal(str, object)
@@ -3957,15 +4545,16 @@ class Dog(QWidget):
 
     def open_workflow_builder(self, request=""):
         if self.workflow_builder is None:
-            self.workflow_builder = GraphWorkflowBuilderWindow(self)
+            self.workflow_builder = SimpleWorkflowComposerWindow(self)
             if not self.workflow_builder.saved_pos:
                 self._place_beside(self.workflow_builder)
         if request and not self.workflow_builder.busy:
-            self.workflow_builder.draft_request.setPlainText(request)
-            self.workflow_builder.views.setCurrentWidget(self.workflow_builder.editor_page)
+            self.workflow_builder.request.setPlainText(request)
         self.workflow_builder.show()
         self.workflow_builder.raise_()
         self.workflow_builder.activateWindow()
+        if request:
+            QTimer.singleShot(0, self.workflow_builder._draft_workflow)
         if request and not self.workflow_builder.busy:
             QTimer.singleShot(0, self.workflow_builder._draft_workflow)
 

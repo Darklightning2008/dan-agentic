@@ -64,7 +64,7 @@ Choose **Agent Studio** from the orb/tray menu, or say **“Manage agents”**. 
 - “Ask my optimization agent to suggest ways to improve this process.”
 - “Ask my stock news and finance agent for today's company news.”
 - “Ask my coding agent to fix …” opens Coding Assistant with the request prefilled; choose the file, review the proposed diff, then apply or roll it back.
-- “Ask my automation agent to create a workflow that …” opens the workflow editor and drafts a graph for review.
+- “Ask my automation agent to create a workflow that …” opens the simple workflow composer and drafts an ordered step list for review.
 - Natural-language workflow drafts can include DAN's built-in invoice CSV summary and order/inventory shortage analysis when you provide the full file paths. Those business data steps are manual-run only, stay disabled until reviewed, and cannot be scheduled or file-triggered.
 - “Ask my workflow agent to …” or “Ask the workflow agent to …” also routes to Automation. Clear requests about debugging, optimization, or finance/news can route to the matching enabled specialist without naming it.
 
@@ -72,13 +72,14 @@ Custom agent profiles are saved locally in `~/jarvis_agents.json`. Running agent
 
 ## Native workflow automations
 
-Choose **Create a workflow** from the orb/tray menu. Describe a workflow in the editor and select **Draft workflow**; review the graph, configure and connect nodes, then save or use **Review and run**. AI drafting needs an OpenRouter or Gemini key. Nothing runs until a manual run is confirmed. Schedule and folder triggers need the workflow to be saved and enabled; enabling asks for confirmation.
+Choose **Create a workflow** from the orb/tray menu. Describe the result you want and select **Draft steps with DAN**; DAN shows a short ordered list. Add, edit, reorder, or remove steps, choose a start condition, then save or select **Review and run**. AI drafting needs an OpenRouter or Gemini key. Runs require confirmation. Scheduled and watched-folder workflows must be saved and explicitly enabled after reviewing their steps.
 
 Current native workflow options:
 
-- Triggers: manual, interval schedule (1 minute to 7 days), daily schedule at a local 24-hour time, and watched-folder file created/modified events with a name pattern.
-- Nodes: open a website, create a Desktop folder, wait (up to 900 seconds), show a notification, set data, if/else branching, HTTP request, AI agent, and local invoice/order analysis.
+- Start conditions: manual, interval schedule (1 minute to 7 days), daily schedule at a local 24-hour time, and watched-folder file created/modified events with a name pattern.
+- Steps: open a website, create a Desktop folder, wait (up to 900 seconds), show a notification, and local invoice/order analysis. Steps run in the order shown.
 - Type **“Analyze orders against inventory”** to choose files, review the allocation plan, and approve a local run. DAN verifies the result and shows shortages. After success, choose whether to save a Markdown report and optionally a disabled reusable workflow. The optional AI specialist creates management guidance and unsent customer drafts; order details stay local.
+- Previously saved workflows with branching or advanced steps stay available to run; the simple editor does not offer graph editing for them.
 - AI Agent nodes can use any enabled specialist profile selected during node configuration; otherwise they use the general workflow agent.
 - Data references can use `{{trigger.key}}` and `{{nodeid.key}}` in supported fields.
 - HTTP methods: GET, POST, PUT, PATCH, DELETE. Remote URLs must use HTTPS; bearer tokens can be saved in the OS credential store.
