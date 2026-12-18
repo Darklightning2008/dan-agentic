@@ -646,7 +646,38 @@ class Brain(QObject):
             missing.append("trigger")
         if not has_outcome:
             missing.append("outcome")
+        windows_paths = re.findall(
+            r"(?i)(?:[a-z]:[\\/]|\\\\)[^\r\n<>\"|?*]+?\.(?:csv|xlsx)\b", str(task or ""))
+        asks_for_orders = bool(re.search(r"\b(?:orders?|inventory|stock|sku|shortages?)\b", value))
+        asks_for_invoices = bool(re.search(r"\binvoices?\b", value))
+        business_data = asks_for_orders or asks_for_invoices
+        if ((asks_for_orders and len(windows_paths) < 2)
+                or (asks_for_invoices and not windows_paths)):
+            missing.append("paths")
+        manual_requested = bool(re.search(r"\b(?:manual(?:ly)?|run by hand)\b", value))
+        automatic_requested = bool(re.search(
+            r"\b(?:schedule[sd]?|daily|weekly|monthly|hourly|every\s+\d+|when(?:ever)?|"
+            r"on file|file (?:is )?(?:added|created|changed|modified)|automatically)\b", value))
+        clarified_manual = bool(re.search(
+            r"user clarification:[\s\S]*\b(?:manual(?:ly)?|run by hand)\b", value))
+        if business_data and (not manual_requested or (automatic_requested and not clarified_manual)):
+            missing.append("manual_run")
         return missing
+
+    @staticmethod
+    def _workflow_clarification(missing):
+        questions = []
+        if "manual_run" in missing:
+            questions.append("Business-file workflows can only run manually after review. Reply 'manual run' if that works")
+        if "trigger" in missing:
+            questions.append("what should start the workflow: a manual run, a schedule, or a file event")
+        if "outcome" in missing:
+            questions.append("what result or action it should produce")
+        if "paths" in missing:
+            questions.append("the full paths to the CSV/XLSX files (one invoice file, or both order and inventory files)")
+        if not questions:
+            return "What specific action or result should the workflow produce?"
+        return "Please tell me " + ", and ".join(questions) + "."
 
     def open_app(self, name):
         name = name.strip().lower()
@@ -1570,10 +1601,7 @@ class Brain(QObject):
                     "missing": missing,
                     "until": time.time() + 180,
                 }
-                return say(
-                    "Before I draft the plan, what should start this workflow and what result should it produce? "
-                    "For invoice files, tell me where they appear and what you want done with them."
-                )
+                return say("Before I draft the plan, " + self._workflow_clarification(missing))
             self.ui_action.emit("agent_workflow:" + json.dumps({"request": task}))
             return say(
                 "I’m drafting a workflow plan for review. It won’t run until you review the graph and confirm a run."
@@ -1595,13 +1623,7 @@ class Brain(QObject):
                         "missing": missing,
                         "until": time.time() + 180,
                     }
-                    if missing == ["trigger"]:
-                        question = "What should start the workflow: a manual run, a schedule, or a file event?"
-                    elif missing == ["outcome"]:
-                        question = "What specific action or result should the workflow produce?"
-                    else:
-                        question = "I still need both the start condition and the outcome. What should trigger it, and what should it do?"
-                    return say(question)
+                    return say(self._workflow_clarification(missing))
                 self.ui_action.emit("agent_workflow:" + json.dumps({"request": task}))
                 return say(
                     "Thanks. I’m drafting the clarified workflow as a plan for review. "

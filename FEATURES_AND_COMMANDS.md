@@ -65,6 +65,7 @@ Choose **Agent Studio** from the orb/tray menu, or say **“Manage agents”**. 
 - “Ask my stock news and finance agent for today's company news.”
 - “Ask my coding agent to fix …” opens Coding Assistant with the request prefilled; choose the file, review the proposed diff, then apply or roll it back.
 - “Ask my automation agent to create a workflow that …” opens the workflow editor and drafts a graph for review.
+- Natural-language workflow drafts can include DAN's built-in invoice CSV summary and order/inventory shortage analysis when you provide the full file paths. Those business data steps are manual-run only, stay disabled until reviewed, and cannot be scheduled or file-triggered.
 - “Ask my workflow agent to …” or “Ask the workflow agent to …” also routes to Automation. Clear requests about debugging, optimization, or finance/news can route to the matching enabled specialist without naming it.
 
 Custom agent profiles are saved locally in `~/jarvis_agents.json`. Running agents requires an OpenRouter or Gemini key. Web search is optional per profile. The morning briefing profile has no calendar connection, so it cannot see a personal schedule. The finance profile is for educational news summaries and does not provide personalized buy/sell instructions. Agent-prefixed requests for supported Desktop actions run through DAN's existing handlers. Coding and workflow requests open their review-first editors; other specialists provide analysis rather than unrestricted access to files or applications.
