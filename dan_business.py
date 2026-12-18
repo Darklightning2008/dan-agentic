@@ -1,10 +1,13 @@
 """Local order allocation for a reviewed business objective."""
 
 import csv
+import datetime
 import io
 import json
 import os
 import re
+import tempfile
+import threading
 import zipfile
 from collections import Counter
 from contextlib import closing
@@ -14,6 +17,7 @@ ORDER_WORKFLOW_ID = "local-order-shortages"
 MAX_BYTES = 8_000_000
 MAX_ROWS = 20_000
 MAX_COLUMNS = 64
+_REPORT_LOCK = threading.Lock()
 ALIASES = {
     "order_id": {"order", "order_number", "order_no"},
     "sku": {"item_sku", "product_sku", "item_code"},
@@ -54,6 +58,41 @@ def order_plan(orders, inventory, *, include_specialist=False):
             {"from": "specialist", "to": "deliver", "port": "main"},
         ])
     return graph
+
+
+def save_order_report(desktop, result):
+    """Atomically save a verified order-analysis result after the user opts in."""
+    if not isinstance(result, str) or not result.strip() or len(result) > 100_000:
+        raise ValueError("The verified order report is empty or exceeds the 100 KB save limit.")
+    root = os.path.realpath(desktop)
+    if not os.path.isdir(root):
+        raise FileNotFoundError("The Desktop folder isn't available.")
+    generated = datetime.datetime.now().astimezone()
+    content = ("# Order fulfillment exception report\n\n"
+               f"Generated: {generated.strftime('%Y-%m-%d %H:%M %Z')}\n\n"
+               + result.strip() + "\n")
+    stamp = generated.strftime("%Y%m%d_%H%M%S")
+    temporary = None
+    with _REPORT_LOCK:
+        suffix = 1
+        while True:
+            extra = "" if suffix == 1 else f"_{suffix}"
+            destination = os.path.join(root, f"DAN_Order_Report_{stamp}{extra}.md")
+            if not os.path.exists(destination):
+                break
+            suffix += 1
+        try:
+            descriptor, temporary = tempfile.mkstemp(prefix=".dan-order-report-", suffix=".tmp", dir=root)
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as output:
+                output.write(content)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, destination)
+        except OSError as error:
+            if temporary and os.path.exists(temporary):
+                os.remove(temporary)
+            raise RuntimeError(f"Couldn't save the order report on your Desktop: {error}") from error
+    return destination
 
 
 def _records(rows, required, label, check_cancelled, resolve_column, corrections):

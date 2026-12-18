@@ -7,6 +7,7 @@ import queue
 import re
 import subprocess
 import sys
+import uuid
 import webbrowser
 from pathlib import Path
 
@@ -3083,6 +3084,8 @@ class Dog(QWidget):
         self.workflow_runtime_signals.local_result.connect(self._show_local_workflow_result)
         self.workflow_runtime_signals.column_mapping.connect(self._ask_order_column)
         self.invoice_progress_dialog = None
+        self.order_report_capture = []
+        self.active_order_workflow = None
         self.workflow_runner = dan_workflows.WorkflowRunner(
             _HOME, special_dir("desktop"), self.workflow_runtime_signals.finished.emit,
             self.workflow_runtime_signals.notification.emit)
@@ -3196,7 +3199,13 @@ class Dog(QWidget):
             if execution.get("history_warning"):
                 message += " " + execution["history_warning"]
             if workflow_id == ORDER_WORKFLOW_ID:
+                order_report = "\n\n".join(self.order_report_capture)
+                order_workflow = self.active_order_workflow
+                self.order_report_capture = []
+                self.active_order_workflow = None
                 self._show_local_workflow_result(message)
+                if status == "success" and order_report and order_workflow:
+                    self._offer_order_report_save(order_report, order_workflow)
             else:
                 self.on_reply(message, "happy" if status == "success" else "idle")
             return
@@ -3497,6 +3506,8 @@ class Dog(QWidget):
             action = "orders_specialist" if include_specialist else "orders"
             run_id = dan_workflows.record_run_review(_HOME, workflow["id"], action, approved)
             if approved:
+                self.order_report_capture = []
+                self.active_order_workflow = copy.deepcopy(workflow)
                 self._start_invoice_workflow(workflow, owner, run_id)
                 return
         except (OSError, ValueError, RuntimeError) as error:
@@ -3607,6 +3618,8 @@ class Dog(QWidget):
             dialog.setValue(update["completed"])
 
     def _show_local_workflow_result(self, text):
+        if self.active_order_workflow is not None and text.strip():
+            self.order_report_capture.append(text.strip())
         self.last_learning_prompt = ""
         self.chat_log.append(("jarvis", text))
         if self.chat is None or not self.chat.isVisible():
@@ -3615,6 +3628,55 @@ class Dog(QWidget):
             self.chat.add("jarvis", text)
         self.chat.set_thinking(False)
         self.set_state("idle")
+
+    def _offer_order_report_save(self, report, workflow):
+        owner = self.chat if self.chat is not None and self.chat.isVisible() else self
+        dialog = QMessageBox(owner)
+        dialog.setWindowTitle("Save verified order results")
+        dialog.setIcon(QMessageBox.Information)
+        dialog.setText("Order analysis completed and its allocation checks passed.")
+        dialog.setInformativeText("Save the verified report to your Desktop? You can also save a disabled "
+                                  "manual workflow with these file paths for reuse.")
+        save_workflow = QCheckBox("Also save a disabled reusable workflow")
+        dialog.setCheckBox(save_workflow)
+        dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        dialog.button(QMessageBox.Yes).setText("Save report")
+        dialog.button(QMessageBox.No).setText("Not now")
+        dialog.setDefaultButton(QMessageBox.No)
+        if dialog.exec() != QMessageBox.Yes:
+            return
+        from dan_business import save_order_report
+        try:
+            report_path = save_order_report(special_dir("desktop"), report)
+        except (OSError, RuntimeError, ValueError) as error:
+            self._show_local_workflow_result(f"I couldn't save the verified report: {error}")
+            return
+        saved_paths = [report_path]
+        if save_workflow.isChecked():
+            try:
+                orders_node = next(node for node in workflow["nodes"] if node["type"] == "order_shortages")
+                from dan_business import order_plan
+
+                reusable = order_plan(orders_node["config"]["orders"],
+                                      orders_node["config"]["inventory"], include_specialist=False)
+                reusable["id"] = uuid.uuid4().hex
+                reusable["enabled"] = False
+                existing = dan_workflows.load_workflows(_HOME)
+                names = {item["name"].casefold() for item in existing}
+                base_name = "Order shortage analysis"
+                name, index = base_name, 2
+                while name.casefold() in names:
+                    name = f"{base_name} ({index})"
+                    index += 1
+                reusable["name"] = name
+                updated = dan_workflows.save_workflows(_HOME, existing + [reusable])
+                if self.workflow_builder is not None:
+                    self.workflow_builder.workflows = updated
+                    self.workflow_builder._refresh_saved(reusable["id"])
+                saved_paths.append(f"Saved disabled workflow: {name}")
+            except (OSError, RuntimeError, ValueError, StopIteration) as error:
+                saved_paths.append(f"Workflow wasn't saved: {error}")
+        self._show_local_workflow_result("Saved verified order report:\n" + "\n".join(saved_paths))
 
     def on_reply(self, text, mood, spoken=""):
         talk = spoken or text

@@ -77,7 +77,8 @@ Choose **Create a workflow** from the orb/tray menu. Describe a workflow in the 
 Current native workflow options:
 
 - Triggers: manual, interval schedule (1 minute to 7 days), daily schedule at a local 24-hour time, and watched-folder file created/modified events with a name pattern.
-- Nodes: open a website, create a Desktop folder, wait (up to 900 seconds), show a notification, set data, if/else branching, HTTP request, and AI agent.
+- Nodes: open a website, create a Desktop folder, wait (up to 900 seconds), show a notification, set data, if/else branching, HTTP request, AI agent, and local invoice/order analysis.
+- Type **“Analyze orders against inventory”** to choose files, review the allocation plan, and approve a local run. DAN verifies the result and shows shortages. After success, choose whether to save a Markdown report and optionally a disabled reusable workflow. The optional AI specialist creates management guidance and unsent customer drafts; order details stay local.
 - AI Agent nodes can use any enabled specialist profile selected during node configuration; otherwise they use the general workflow agent.
 - Data references can use `{{trigger.key}}` and `{{nodeid.key}}` in supported fields.
 - HTTP methods: GET, POST, PUT, PATCH, DELETE. Remote URLs must use HTTPS; bearer tokens can be saved in the OS credential store.
