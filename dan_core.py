@@ -7,6 +7,7 @@ import tempfile, asyncio, re, json, difflib, traceback, base64, html
 import urllib.request, urllib.error
 
 import secrets
+from xml.etree.ElementTree import ParseError
 
 from collections import deque
 
@@ -17,6 +18,7 @@ from dan_files import (AmbiguousFileError, FileSearchError, SUPPORTED_IMAGES, ex
                           image_to_base64)
 from dan_memory import forget_memory, load_memory, memory_summary, remember_fact, set_location
 from dan_time import date_text, time_text
+from dan_spreadsheet import analyze_spreadsheet
 import dan_gmail
 
 if sys.platform == "win32":
@@ -861,6 +863,30 @@ class Brain(QObject):
         except (FileNotFoundError, FileSearchError, RuntimeError, ValueError, OSError, zipfile.BadZipFile) as error:
             return say(str(error), "sad", "I couldn't read that file.")
 
+    def handle_spreadsheet_analysis(self, raw, say):
+        cleaned = _clean_raw(raw)
+        match = re.match(r"^(?:analy[sz]e|analyse|analyze|inspect|calculate|show metrics for)\s+(.+)$",
+                         cleaned, re.I)
+        if not match:
+            return False
+        query = match.group(1).strip(" .")
+        query = re.sub(r"^(?:the\s+)?(?:(?:file|spreadsheet|excel file|csv file)\s+)", "", query,
+                       flags=re.I)
+        query = re.sub(r"\s+(?:on|in|from)\s+(?:my\s+|the\s+)?desktop$", "", query,
+                       flags=re.I).strip()
+        try:
+            path = find_desktop_file(query, special_dir("desktop"))
+            report = analyze_spreadsheet(path)
+            return say(f"Analysis of {os.path.basename(path)} (computed locally):\n{report}",
+                       "happy", f"Spreadsheet analysis for {os.path.basename(path)} is ready.")
+        except AmbiguousFileError as error:
+            names = ", ".join(os.path.relpath(path, special_dir("desktop")) for path in error.matches[:4])
+            return say(f"I found multiple matching files: {names}. Please say the exact file name.",
+                       "sad", "I found more than one matching file.")
+        except (FileNotFoundError, FileSearchError, RuntimeError, ValueError, OSError, UnicodeError,
+                zipfile.BadZipFile, ParseError) as error:
+            return say(str(error), "sad", "I couldn't analyze that spreadsheet.")
+
     def handle_email(self, raw, text, say):
         if re.match(r"^(?:set up|connect|authorize|link) gmail(?: account)?$", text, re.I):
             self.ui_action.emit("gmail_setup")
@@ -1611,6 +1637,8 @@ class Brain(QObject):
         if self.handle_memory(raw, t, say):
             return
         if self.handle_email(raw, t, say):
+            return
+        if self.handle_spreadsheet_analysis(raw, say):
             return
         if self.handle_file_summary(raw, say):
             return
