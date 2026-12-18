@@ -2335,6 +2335,7 @@ class SimpleWorkflowComposerWindow(Panel):
 
         self.name = QLineEdit()
         self.name.setPlaceholderText("Name this workflow")
+        self.name.setText(self.workflow["name"])
         self.body.addWidget(self.name)
 
         self.request = QPlainTextEdit()
