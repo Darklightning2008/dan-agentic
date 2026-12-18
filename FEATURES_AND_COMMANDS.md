@@ -126,6 +126,7 @@ Saved facts are stored locally by DAN.
 Set up from the menu: **Set up Gmail**. Select a Google OAuth Desktop client JSON file and complete Google sign-in/permissions.
 
 - Summarize unread messages: **“Summarize my unread emails”** or **“Summarize my inbox.”** DAN fetches up to 10 unread inbox messages and saves a Markdown report to Desktop. Requires Gmail setup and an AI key.
+- Draft a contextual reply: **“Draft a reply to the latest email saying I can attend Friday”** or **“Reply to Project update about asking for the new deadline.”** DAN looks only through up to 10 unread inbox messages, asks the configured AI provider to draft using the selected message, and opens the existing review dialog. The email is not sent until you confirm it. Requires Gmail setup and an AI key.
 - Draft an email: **“Compose email to name@example.com about rescheduling our meeting.”**
 - Provide exact text: **“Draft email to name@example.com subject Meeting update body The meeting starts at 3 PM.”**
 - Sending requires reviewing the recipient, subject, and full body in a confirmation dialog. No email is sent until **Send email** is chosen.
