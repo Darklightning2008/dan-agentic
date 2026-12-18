@@ -99,6 +99,7 @@ Workflows run locally in DAN and do not require an n8n account or n8n API. This 
 | Find/open newest download | “Find and open the most recently downloaded file” | Opens safe document/media types; for unsupported or executable types it opens the containing folder instead. |
 | Summarize a Desktop file | “Summarize report.pdf” / “Read notes.txt on my Desktop” / “Describe photo.png” | Supports bounded text/Office content and images listed in `dan_files.py`; requires an AI key. Only the chosen file content is sent for that requested summary. |
 | Analyze a spreadsheet | “Analyze sales.csv” / “Show metrics for budget.xlsx” | Computes row and column counts, missing cells, and numeric sum, average, minimum, and maximum locally for CSV, TSV, and XLSX files. No AI key is required and spreadsheet contents are not transmitted. Analysis is limited to 30 MB and 100,000 rows per sheet. |
+| Generate a business report | “Generate a report from sales.csv” / “Create a business report for budget.xlsx” | Writes a timestamped Markdown report to Desktop with per-sheet row/column counts, missing-cell counts, and numeric metrics. Uses local calculations; supports CSV, TSV, and XLSX within DAN's analysis limits. |
 | Convert documents to Markdown | “Convert resume from Downloads” / “Convert the latest PDF” / “Convert the last 4 Word files” | Converts PDF and DOCX files to `.md`. The menu action lets you pick files. |
 
 ## Screen and computer controls

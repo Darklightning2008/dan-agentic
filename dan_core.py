@@ -19,7 +19,7 @@ from dan_files import (AmbiguousFileError, FileSearchError, SUPPORTED_IMAGES, ex
                           image_to_base64)
 from dan_memory import forget_memory, load_memory, memory_summary, remember_fact, set_location
 from dan_time import date_text, time_text
-from dan_spreadsheet import analyze_spreadsheet
+from dan_spreadsheet import analyze_spreadsheet, save_business_report
 import dan_gmail
 
 if sys.platform == "win32":
@@ -889,6 +889,31 @@ class Brain(QObject):
                 zipfile.BadZipFile, ParseError) as error:
             return say(str(error), "sad", "I couldn't analyze that spreadsheet.")
 
+    def handle_business_report(self, raw, say):
+        cleaned = _clean_raw(raw)
+        match = re.match(r"^(?:generate|create|make)\s+(?:a\s+)?(?:business\s+)?report\s+(?:from|for)\s+(.+)$",
+                         cleaned, re.I)
+        if not match:
+            return False
+        query = match.group(1).strip(" .")
+        query = re.sub(r"^(?:the\s+)?(?:(?:file|spreadsheet|excel file|csv file)\s+)", "", query,
+                       flags=re.I)
+        query = re.sub(r"\s+(?:on|in|from)\s+(?:my\s+|the\s+)?desktop$", "", query,
+                       flags=re.I).strip()
+        try:
+            source = find_desktop_file(query, special_dir("desktop"))
+            report_path, report = save_business_report(source, special_dir("desktop"))
+            overview = report.split("## Numeric metrics", 1)[0].strip()
+            return say(f"Business report saved to:\n{report_path}\n\n{overview}", "happy",
+                       f"Business report saved as {os.path.basename(report_path)}.")
+        except AmbiguousFileError as error:
+            names = ", ".join(os.path.relpath(path, special_dir("desktop")) for path in error.matches[:4])
+            return say(f"I found multiple matching files: {names}. Please say the exact file name.",
+                       "sad", "I found more than one matching file.")
+        except (FileNotFoundError, FileSearchError, RuntimeError, ValueError, OSError, UnicodeError,
+                zipfile.BadZipFile, ParseError) as error:
+            return say(str(error), "sad", "I couldn't generate that report.")
+
     def handle_email(self, raw, text, say):
         if re.match(r"^(?:set up|connect|authorize|link) gmail(?: account)?$", text, re.I):
             self.ui_action.emit("gmail_setup")
@@ -1704,6 +1729,8 @@ class Brain(QObject):
         if self.handle_memory(raw, t, say):
             return
         if self.handle_email(raw, t, say):
+            return
+        if self.handle_business_report(raw, say):
             return
         if self.handle_spreadsheet_analysis(raw, say):
             return
