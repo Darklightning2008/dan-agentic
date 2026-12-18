@@ -2750,6 +2750,8 @@ class SimpleWorkflowComposerWindow(Panel):
     def _save(self):
         try:
             workflow = self._build_workflow()
+            if not any(node["type"] not in dan_workflows.TRIGGER_TYPES for node in workflow["nodes"]):
+                raise ValueError("Add at least one step before saving this workflow.")
             if self.read_only:
                 self.status.setText("This advanced workflow is read-only in the simple editor.")
                 return False
