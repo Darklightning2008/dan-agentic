@@ -2366,6 +2366,7 @@ class SimpleWorkflowComposerWindow(Panel):
         self.steps = QListWidget()
         self.steps.setMinimumHeight(150)
         self.steps.itemDoubleClicked.connect(lambda _item: self._edit_step())
+        self.steps.currentRowChanged.connect(self._update_step_buttons)
         self.body.addWidget(self.steps, 1)
         step_row = QHBoxLayout()
         self.action_choice = QComboBox()
@@ -2375,10 +2376,12 @@ class SimpleWorkflowComposerWindow(Panel):
         self.add_button = QPushButton("Add step")
         self.add_button.clicked.connect(self._add_step)
         step_row.addWidget(self.add_button)
+        self.step_buttons = []
         for label, callback in (("Edit", self._edit_step), ("Up", lambda: self._move_step(-1)),
                                 ("Down", lambda: self._move_step(1)), ("Remove", self._remove_step)):
             button = QPushButton(label)
             button.clicked.connect(callback)
+            self.step_buttons.append(button)
             step_row.addWidget(button)
         self.body.addLayout(step_row)
 
@@ -2389,7 +2392,7 @@ class SimpleWorkflowComposerWindow(Panel):
         self.body.addWidget(self.history)
 
         action_row = QHBoxLayout()
-        self.save_button = QPushButton("Save disabled")
+        self.save_button = QPushButton("Save workflow")
         self.save_button.clicked.connect(self._save)
         action_row.addWidget(self.save_button)
         self.enable_button = QPushButton("Enable schedule")
@@ -2406,6 +2409,16 @@ class SimpleWorkflowComposerWindow(Panel):
 
         self._refresh_saved()
         self._render()
+
+    def _update_step_buttons(self, _row=None):
+        row = self.steps.currentRow()
+        has_selection = 0 <= row < len(self.step_nodes)
+        editable = has_selection and not self.read_only and not self.busy and not self.workflow.get("enabled")
+        for button in self.step_buttons:
+            button.setEnabled(editable)
+        if len(self.step_buttons) == 4 and has_selection:
+            self.step_buttons[1].setEnabled(editable and row > 0)
+            self.step_buttons[2].setEnabled(editable and row < len(self.step_nodes) - 1)
 
     def _refresh_saved(self, select_id=None):
         self.workflows = dan_workflows.load_workflows(_HOME)
@@ -2511,15 +2524,22 @@ class SimpleWorkflowComposerWindow(Panel):
         self.trigger_choice.blockSignals(False)
         self.trigger_summary.setText(dan_workflows.node_description(self.trigger_node))
         self._set_editing_enabled(not self.read_only and not self.busy)
-        self.enable_button.setText("Disable schedule" if self.workflow.get("enabled") else "Enable schedule")
+        manual = self.trigger_node.get("type") == "manual_trigger"
+        self.enable_button.setText("Disable automation" if self.workflow.get("enabled") else
+                                   "Manual workflow" if manual else "Enable automation")
+        self.enable_button.setToolTip("Manual workflows run only when you choose Review and run."
+                                      if manual and not self.workflow.get("enabled") else "")
         self.enable_button.setEnabled(self.trigger_node.get("type") != "manual_trigger"
                                       and not self.read_only and not self.busy)
+        self._update_step_buttons()
 
     def _set_editing_enabled(self, enabled):
         enabled = enabled and not bool(self.workflow.get("enabled"))
         for widget in (self.name, self.trigger_choice, self.trigger_button, self.steps,
                        self.action_choice, self.add_button, self.save_button):
             widget.setEnabled(enabled)
+        for button in getattr(self, "step_buttons", []):
+            button.setEnabled(enabled and self.steps.currentRow() >= 0)
         # Drafting a replacement remains possible for a saved advanced workflow.
         self.draft_button.setEnabled(not self.busy)
         self.run_button.setEnabled(not self.busy)
@@ -2671,12 +2691,14 @@ class SimpleWorkflowComposerWindow(Panel):
         kind = self.action_choice.currentData()
         config = self._step_config(kind)
         if config is None:
+            self.status.setText("Step not added. Complete its details, then choose Add step again.")
             return
         node = dan_workflows.node_default(kind, "step_" + uuid.uuid4().hex[:10])
         node["config"] = config
         self.step_nodes.append(node)
         self._render()
         self.steps.setCurrentRow(len(self.step_nodes) - 1)
+        self.status.setText(f"Added step {len(self.step_nodes)}: {dan_workflows.node_description(node)}")
 
     def _edit_step(self):
         index = self.steps.currentRow()
@@ -2700,6 +2722,7 @@ class SimpleWorkflowComposerWindow(Panel):
         if not self.read_only and 0 <= index < len(self.step_nodes):
             self.step_nodes.pop(index)
             self._render()
+            self.status.setText("Step removed.")
 
     def _move_step(self, offset):
         index = self.steps.currentRow()
@@ -2709,6 +2732,7 @@ class SimpleWorkflowComposerWindow(Panel):
         self.step_nodes[index], self.step_nodes[target] = self.step_nodes[target], self.step_nodes[index]
         self._render()
         self.steps.setCurrentRow(target)
+        self.status.setText("Step order updated.")
 
     def _build_workflow(self):
         if self.read_only:
@@ -4556,8 +4580,6 @@ class Dog(QWidget):
         self.workflow_builder.show()
         self.workflow_builder.raise_()
         self.workflow_builder.activateWindow()
-        if request:
-            QTimer.singleShot(0, self.workflow_builder._draft_workflow)
         if request and not self.workflow_builder.busy:
             QTimer.singleShot(0, self.workflow_builder._draft_workflow)
 
