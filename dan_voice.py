@@ -240,10 +240,6 @@ class Voice(QObject):
         self._cal = threading.Event()
         self.suppress_until = 0.0           # ignore the wake word while DAN is speaking
         self._cool = 0.0
-        self._last_wake_score_status = 0.0
-        self._wake_score_peak = 0.0
-        self._wake_peak_label = "no score"
-        self._wake_audio_peak_dbfs = -120.0
         self.oww = None
         self.wake_active = bool(cf.get("wake_word", True))
         self.threshold = float(cf.get("wake_threshold", 0.5))
@@ -498,24 +494,6 @@ class Voice(QObject):
                     scores = self.oww.predict(block)
                     score = max((float(value) for value in scores.values()), default=0.0)
                     hit = score >= self.threshold
-                    if score >= self._wake_score_peak:
-                        self._wake_score_peak = score
-                        self._wake_peak_label = max(scores, key=scores.get) if scores else "no score"
-                    rms = float(np.sqrt(np.mean(block.astype(np.float32) ** 2)))
-                    if rms > 0:
-                        self._wake_audio_peak_dbfs = max(
-                            self._wake_audio_peak_dbfs, 20.0 * math.log10(rms / 32768.0))
-                    # Report window peaks so the user can tell a weak model from a
-                    # silent/wrong microphone without changing the activation threshold.
-                    if now - self._last_wake_score_status >= 5.0:
-                        self._last_wake_score_status = now
-                        self.status.emit(
-                            f"Wake check (last 5s): peak {self._wake_peak_label} score "
-                            f"{self._wake_score_peak:.3f} / threshold {self.threshold:.3f}; "
-                            f"mic peak {self._wake_audio_peak_dbfs:.0f} dBFS.")
-                        self._wake_score_peak = 0.0
-                        self._wake_peak_label = "no score"
-                        self._wake_audio_peak_dbfs = -120.0
                     if not hit:
                         self._track(db, self._is_speech(block, db, False))
                 if manual or hit:
