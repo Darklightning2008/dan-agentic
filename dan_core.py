@@ -1315,10 +1315,11 @@ class Brain(QObject):
         if re.search(r"\b(?:folder|directory|files?|latest|newest|last|recent\w*|downloads?|documents?|desktop|pictures|"
                      r"photos|music|videos|home|onedrive|drive|chat|from|in|inside|under|within)\b", key):
             return False
-        hit = find_app(name)
+        from dan_agent_memory import launch_known_app
+        hit, launched = launch_known_app(_HOME, key, find_app, launch_app_item, find_windows)
         if not hit:
             return False
-        if launch_app_item(hit):
+        if launched:
             say(f"🚀 Opening {hit[0]}", "happy", f"Opening {hit[0]}.")
         else:
             say(f"I found {hit[0]} but couldn't start it.", "sad", "Sorry, I couldn't start it.")
@@ -1675,7 +1676,7 @@ class Brain(QObject):
                 return say("Before I draft the plan, " + self._workflow_clarification(missing))
             self.ui_action.emit("agent_workflow:" + json.dumps({"request": task}))
             return say(
-                "I’m drafting the workflow plan. Review the steps, then confirm a run. It won’t start before approval."
+                "Review the workflow plan when it opens, then confirm to run it."
             )
 
         if self.awaiting and time.time() > self.awaiting["until"]:
@@ -1872,6 +1873,9 @@ class Brain(QObject):
         if re.fullmatch(r"(?:what windows are open|list open windows|show open windows)", t):
             titles = [window["title"] for window in list_windows() if window.get("title")]
             return say("Open windows: " + "; ".join(titles[:20]) if titles else "I couldn't find any other open windows.")
+
+        if t.startswith("plan goal:") and t.partition(":")[2].strip():
+            return draft_workflow(raw.partition(":")[2].strip())
 
         # Route clear specialist tasks before generic web research or chat.
         import dan_agents

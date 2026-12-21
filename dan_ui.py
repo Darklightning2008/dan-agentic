@@ -3131,8 +3131,8 @@ class SimpleWorkflowComposerWindow(Panel):
                                              text=current.get("message", "Workflow complete"))
             return {"message": value.strip()} if ok else None
         if kind == "invoice_summary":
-            path, _ = QFileDialog.getOpenFileName(self, "Choose invoice CSV", current.get("path", ""),
-                                                  "CSV files (*.csv)")
+            path, _ = QFileDialog.getOpenFileName(self, "Choose invoice spreadsheet", current.get("path", ""),
+                                                  "Spreadsheet files (*.csv *.xlsx)")
             return {"path": path} if path else None
         if kind == "order_shortages":
             orders, _ = QFileDialog.getOpenFileName(self, "Choose orders file", current.get("orders", ""),
@@ -4529,15 +4529,20 @@ class Dog(QWidget):
             self.chat.set_attached(False)
         self.set_state("think")
         self.last_active = time.time()
-        if typed and not img:
+        if not img:
+            from dan_agent_memory import invoice_folder, preference_command, interrupted_invoices
+            response = preference_command(_HOME, text) or interrupted_invoices(_HOME, text)
+            if response:
+                self.on_reply(response, "idle")
+                return
             from dan_business import matches_order_request
-            from dan_objectives import matches_invoice_request
+            from dan_objectives import matches_invoice_request, requested_file
 
-            if matches_order_request(text):
+            if typed and matches_order_request(text):
                 self._review_order_objective()
                 return
             if matches_invoice_request(text):
-                self._review_invoice_objective()
+                self._review_invoice_objective(requested_file(text, invoice_folder(_HOME)) or invoice_folder(_HOME))
                 return
         threading.Thread(target=self.brain.handle, args=(text, img, img_mode), daemon=True).start()
 
@@ -4591,23 +4596,28 @@ class Dog(QWidget):
             return
         self.on_reply("Order analysis declined. The files were not read or changed.", "idle")
 
-    def _review_invoice_objective(self):
+    def _review_invoice_objective(self, path=None):
         from dan_objectives import invoice_plan
 
         if self.invoice_progress_dialog is not None:
             self.on_reply("An analysis is already running.", "idle")
             return
         owner = self.chat if self.chat is not None and self.chat.isVisible() else self
-        path, _ = QFileDialog.getOpenFileName(
-            owner, "Which invoice CSV should DAN summarize?", "", "CSV files (*.csv)")
+        if path is None or Path(path).is_dir():
+            path, _ = QFileDialog.getOpenFileName(
+                owner, "Choose an invoice spreadsheet", str(path or Path.home() / "Downloads"),
+                "Invoice files (*.csv *.xlsx)")
+        elif not Path(path).is_file():
+            self.on_reply(f"Invoice file not found: {path}", "idle")
+            return
         if path:
             review = QMessageBox(owner)
             review.setWindowTitle("Review invoice plan")
             review.setTextFormat(Qt.PlainText)
             review.setText(
-                f"Summarize this invoice CSV?\n\n{path}\n\n"
+                f"Analyze this invoice spreadsheet?\n\n{path}\n\n"
                 "1. Read the file locally and check the amount column.\n"
-                "2. Count the invoices and total their amounts as one currency.\n"
+                "2. Total invoices, pending balances and overdue amounts for one currency.\n"
                 "3. Report the result in chat and record the workflow run.\n\n"
                 "The source file stays unchanged. No data is sent to a model.")
             review.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
@@ -5321,6 +5331,15 @@ class Dog(QWidget):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
+        spreadsheets = [u.toLocalFile() for u in e.mimeData().urls()
+                        if u.isLocalFile() and u.toLocalFile().lower().endswith((".csv", ".xlsx"))]
+        if spreadsheets:
+            e.acceptProposedAction()
+            if len(e.mimeData().urls()) != 1:
+                self.on_reply("Drop one invoice spreadsheet at a time.", "idle")
+                return
+            self._review_invoice_objective(spreadsheets[0])
+            return
         paths = [u.toLocalFile() for u in e.mimeData().urls()
                  if u.toLocalFile().lower().endswith((".pdf", ".docx"))]
         if paths:
