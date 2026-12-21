@@ -809,6 +809,10 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
         execution["input_data"] = json.loads(input_json) if len(input_json) <= 20_000 else {}
     except (TypeError, ValueError):
         execution["input_data"] = {}
+    checkpoint = home and workflow["id"] == "local-invoice-summary" and any(n["type"] == "invoice_summary" for n in nodes.values())
+    if checkpoint:
+        from dan_agent_memory import invoice_checkpoint, setting
+        invoice_checkpoint(home, execution["id"], "analysis pending")
     failure = None
     cancelled = False
 
@@ -842,6 +846,8 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
             if column_resolver is not None and kind == "order_shortages":
                 options["column_resolver"] = column_resolver
             result, output_port = _execute_node(node, desktop_dir, context, outputs, notify, home=home, **options)
+            if checkpoint and kind == "invoice_summary":
+                invoice_checkpoint(home, execution["id"], "report ready", result["message"])
             outputs[node_id] = result if isinstance(result, dict) else {"value": result}
             for edge in workflow["edges"]:
                 if edge["from"] == node_id and edge["port"] == output_port:
@@ -867,6 +873,8 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
     execution["finished"] = time.time()
     if home:
         history_saved = _record_execution(home, execution)
+        if checkpoint and history_saved:
+            setting(home, "invoice_run", execution["id"], delete=True)
         audit_saved = _append_record(_audit_path(home), {
             "run_id": execution["id"], "workflow_id": workflow["id"], "at": execution["finished"],
             "event": "execution", "status": execution["status"],
