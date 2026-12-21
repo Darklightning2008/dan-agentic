@@ -90,3 +90,41 @@ def interrupted_invoices(home, text):
         if stage == "report ready":
             return message
         return "Analysis was interrupted before a result was saved. Request a new invoice analysis to review and run it."
+
+
+def dispatch_repeatable(home, command, routes):
+    """Cache only the selected handler. Each call supplies live arguments and tools."""
+    import hashlib
+    import time
+
+    key = hashlib.sha256(command.encode("utf-8")).hexdigest()
+    cached = None
+    db = None
+    try:
+        try:
+            db = sqlite3.connect(Path(home) / "agent-memory.sqlite3", timeout=0.1)
+            db.execute("CREATE TABLE IF NOT EXISTS command_routes_v1 "
+                       "(key TEXT PRIMARY KEY, route TEXT, uses INTEGER, last_used REAL)")
+            row = db.execute("SELECT route FROM command_routes_v1 WHERE key=?", (key,)).fetchone()
+            cached = row[0] if row else None
+        except sqlite3.Error:
+            pass
+        order = ([cached] if cached in routes else []) + [route for route in routes if route != cached]
+        for route in order:
+            handler, args = routes[route]
+            if handler(*args):
+                if db is not None:
+                    try:
+                        db.execute("INSERT INTO command_routes_v1 VALUES (?,?,1,?) ON CONFLICT(key) "
+                                   "DO UPDATE SET route=excluded.route, uses=uses+1, last_used=excluded.last_used",
+                                   (key, route, time.time()))
+                        db.execute("DELETE FROM command_routes_v1 WHERE key IN (SELECT key FROM "
+                                   "command_routes_v1 ORDER BY last_used DESC LIMIT -1 OFFSET 512)")
+                        db.commit()
+                    except sqlite3.Error:
+                        pass
+                return True
+        return False
+    finally:
+        if db is not None:
+            db.close()
