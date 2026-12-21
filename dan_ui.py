@@ -4069,6 +4069,11 @@ class Dog(QWidget):
         self.set_state("think")
         self.last_active = time.time()
         if not img:
+            from dan_agent_memory import invoice_folder, preference_command, interrupted_invoices
+            response = preference_command(_HOME, text) or interrupted_invoices(_HOME, text)
+            if response:
+                self.on_reply(response, "idle")
+                return
             from dan_business import matches_order_request
             from dan_objectives import matches_invoice_request, requested_file
 
@@ -4076,7 +4081,7 @@ class Dog(QWidget):
                 self._review_order_objective()
                 return
             if matches_invoice_request(text):
-                self._review_invoice_objective(requested_file(text))
+                self._review_invoice_objective(requested_file(text, invoice_folder(_HOME)) or invoice_folder(_HOME))
                 return
         threading.Thread(target=self.brain.handle, args=(text, img, img_mode), daemon=True).start()
 

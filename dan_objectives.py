@@ -19,7 +19,7 @@ def matches_invoice_request(text):
                 and re.search(r"\b(?:invoices?|csv|xlsx|excel)\b", text, re.I))
 
 
-def requested_file(text):
+def requested_file(text, root=None):
     """Resolve a named spreadsheet, leaving directory-only requests to the picker."""
     tail = re.split(r"\b(?:summari[sz]e|analy[sz]e|review|total)\b", text, maxsplit=1, flags=re.I)[-1].strip()
     tail = re.sub(r"^(?:the |my |an? )?(?:(?:invoice|csv|excel|spreadsheet|file)\s+)+(?:(?:at|in|from)\s+)?", "", tail, flags=re.I)
@@ -28,7 +28,7 @@ def requested_file(text):
         return None
     if Path(tail).suffix.lower() not in {".csv", ".xlsx"} and not Path(tail).is_absolute():
         return None
-    return Path.home() / "Downloads" / Path(tail).expanduser()
+    return (root or Path.home() / "Downloads") / Path(tail).expanduser()
 
 
 def invoice_plan(path):
