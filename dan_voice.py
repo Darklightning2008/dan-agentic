@@ -45,8 +45,9 @@ SR = 16000
 DEFAULT_WHISPER_MODEL = "tiny.en"
 
 class CopilotKeyListener:
-    """Register the Windows Copilot/launch-app key while DAN is running."""
-    VK_LAUNCH_APP2 = 0xB7
+    """Listen for Win+Shift+F23 without binding the Calculator key."""
+    VK_F23 = 0x86
+    MOD_WIN_SHIFT = 0x0008 | 0x0004
     MOD_NOREPEAT = 0x4000
     WM_HOTKEY = 0x0312
     WM_QUIT = 0x0012
@@ -57,7 +58,8 @@ class CopilotKeyListener:
         self.status = status
         self.thread_id = None
         self.ready = threading.Event()
-        self.thread = threading.Thread(target=self._run, name="jarvis-copilot-key", daemon=True)
+        self.thread = threading.Thread(target=self._run, name="dan-copilot-key", daemon=True)
+        self._held = False
 
     def start(self):
         self.thread.start()
@@ -69,6 +71,46 @@ class CopilotKeyListener:
             user32.PostThreadMessageW(self.thread_id, self.WM_QUIT, 0, 0)
             self.thread.join(timeout=1)
 
+    def _consume(self, key, event, state):
+        if key != self.VK_F23:
+            return False
+        if event in (0x101, 0x105):  # normal/system key up
+            held, self._held = self._held, False
+            return held
+        if event not in (0x100, 0x104):
+            return False
+        if self._held:
+            return True
+        def down(vk):
+            return bool(state(vk) & 0x8000)
+        if (down(0x5B) or down(0x5C)) and down(0x10) and not (down(0x11) or down(0x12)):
+            self._held = True
+            self.pressed()
+            return True
+        return False
+
+    def _fallback(self, user32, kernel32):
+        # Windows can reserve the chord. Forward all unrelated events immediately.
+        pointer = ctypes.c_void_p
+        result = ctypes.c_ssize_t
+        callback = ctypes.WINFUNCTYPE(result, ctypes.c_int, ctypes.c_size_t, pointer)
+        user32.CallNextHookEx.argtypes = [pointer, ctypes.c_int, ctypes.c_size_t, pointer]
+        user32.CallNextHookEx.restype = result
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, callback, pointer, ctypes.c_uint]
+        user32.SetWindowsHookExW.restype = pointer
+        user32.UnhookWindowsHookEx.argtypes = [pointer]
+        kernel32.GetModuleHandleW.restype = pointer
+
+        @callback
+        def handle(code, event, data):
+            if code == 0 and self._consume(ctypes.c_uint.from_address(data).value,
+                                            event, user32.GetAsyncKeyState):
+                return 1
+            return user32.CallNextHookEx(None, code, event, data)
+
+        hook = user32.SetWindowsHookExW(13, handle, kernel32.GetModuleHandleW(None), 0)
+        return hook, handle  # keep callback alive through UnhookWindowsHookEx
+
     def _run(self):
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -77,14 +119,16 @@ class CopilotKeyListener:
         self.thread_id = kernel32.GetCurrentThreadId()
         self.ready.set()
 
-        if not user32.RegisterHotKey(None, self.HOTKEY_ID, self.MOD_NOREPEAT, self.VK_LAUNCH_APP2):
-            error = ctypes.get_last_error()
-            self.status("Copilot key registration failed. Windows error "
-                        f"{error}; another app or Windows may own this key.")
-            return
-
-        self.status("Copilot key ready. Press it to speak to DAN.")
+        hook = None
+        if not user32.RegisterHotKey(None, self.HOTKEY_ID,
+                                     self.MOD_NOREPEAT | self.MOD_WIN_SHIFT, self.VK_F23):
+            hook, callback = self._fallback(user32, kernel32)
+            if not hook:
+                self.status(f"Copilot key unavailable (Windows error {ctypes.get_last_error()}). "
+                            "Use the chat microphone.")
+                return
         try:
+            self.status("Copilot key ready. Press it to speak to DAN.")
             while True:
                 result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if result == 0:
@@ -93,10 +137,13 @@ class CopilotKeyListener:
                     error = ctypes.get_last_error()
                     self.status(f"Copilot key listener stopped: Windows error {error}.")
                     break
-                if msg.message == self.WM_HOTKEY and msg.wParam == self.HOTKEY_ID:
+                if not hook and msg.message == self.WM_HOTKEY and msg.wParam == self.HOTKEY_ID:
                     self.pressed()
         finally:
-            user32.UnregisterHotKey(None, self.HOTKEY_ID)
+            if hook:
+                user32.UnhookWindowsHookEx(hook)
+            else:
+                user32.UnregisterHotKey(None, self.HOTKEY_ID)
 
 
 WAKE_RE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay)\s+)?(?:dan|jarvis|jarvas|jarvice|jarviss|jarves|javis|jervis|travis|service)\b"
