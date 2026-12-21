@@ -147,8 +147,8 @@ def _validate_config(kind, config):
     if kind == "invoice_summary":
         path = config.get("path")
         if (not isinstance(path, str) or not os.path.isabs(path) or "\0" in path
-                or not path.lower().endswith(".csv") or len(path) > 1000):
-            raise ValueError("Choose an absolute path to a CSV file.")
+                or not path.lower().endswith((".csv", ".xlsx")) or len(path) > 1000):
+            raise ValueError("Choose an absolute path to a CSV or XLSX file.")
         return {"path": path}
     if kind == "schedule_trigger":
         schedule_type = config.get("schedule_type", "interval")
