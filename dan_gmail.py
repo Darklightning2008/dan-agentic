@@ -3,6 +3,7 @@
 import base64
 import datetime
 import email.message
+import email.utils
 import html
 import json
 import os
@@ -157,8 +158,71 @@ def list_unread_inbox(limit=MAX_UNREAD_MESSAGES):
     return messages
 
 
+def _headers(raw_message):
+    return {entry.get("name", "").casefold(): entry.get("value", "")
+            for entry in (raw_message.get("payload") or {}).get("headers", [])}
+
+
+def list_inbox(limit=50):
+    """Read a bounded recent inbox window and label conversations not answered by the account."""
+    limit = max(1, min(int(limit), 100))
+    service = _service()
+    profile = service.users().getProfile(userId="me").execute()
+    account = str(profile.get("emailAddress", "")).casefold()
+    listing = service.users().messages().list(
+        userId="me", q="in:inbox newer_than:90d", maxResults=limit
+    ).execute()
+    messages = []
+    for item in listing.get("messages") or []:
+        raw = service.users().messages().get(userId="me", id=item["id"], format="full").execute()
+        headers = _headers(raw)
+        messages.append({
+            "id": str(item["id"]), "thread_id": str(raw.get("threadId", item.get("threadId", ""))),
+            "from": headers.get("from", "Unknown sender")[:300],
+            "to": headers.get("to", "")[:500], "cc": headers.get("cc", "")[:500],
+            "subject": headers.get("subject", "(no subject)")[:300],
+            "date": headers.get("date", "")[:120], "body": _body_from_payload(raw.get("payload") or {}),
+            "snippet": str(raw.get("snippet", ""))[:500],
+            "unread": "UNREAD" in (raw.get("labelIds") or []),
+            "labels": list(raw.get("labelIds") or []), "mock": False,
+        })
+
+    threads = {}
+    for item in messages:
+        thread_id = item["thread_id"]
+        if not thread_id or thread_id in threads:
+            continue
+        thread = service.users().threads().get(
+            userId="me", id=thread_id, format="metadata", metadataHeaders=["From"]
+        ).execute()
+        thread_messages = thread.get("messages") or []
+        last_headers = _headers(thread_messages[-1]) if thread_messages else {}
+        _, last_address = email.utils.parseaddr(last_headers.get("from", ""))
+        threads[thread_id] = bool(account and last_address.casefold() != account)
+    for item in messages:
+        item["unanswered"] = threads.get(item["thread_id"], False)
+    return messages
+
+
+def get_thread(thread_id, limit=8):
+    """Read a short recent conversation excerpt for contextual reply drafting."""
+    safe_id = str(thread_id or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", safe_id):
+        raise ValueError("That email conversation ID is invalid.")
+    response = _service().users().threads().get(userId="me", id=safe_id, format="full").execute()
+    rows = []
+    for raw in (response.get("messages") or [])[-max(1, min(int(limit), 12)):]:
+        headers = _headers(raw)
+        rows.append({"id": raw.get("id", ""), "message_id": headers.get("message-id", "")[:500],
+                     "references": headers.get("references", "")[:1000],
+                     "from": headers.get("from", "Unknown sender")[:300],
+                     "to": headers.get("to", "")[:500], "subject": headers.get("subject", "(no subject)")[:300],
+                     "date": headers.get("date", "")[:120], "body": _body_from_payload(raw.get("payload") or {})})
+    return rows
+
+
 def save_summary_file(desktop, messages, summary):
-    """Atomically save a formatted unread-email report on the Desktop."""
+    """Atomically save a formatted email report on the Desktop."""
     root = os.path.realpath(desktop)
     if not os.path.isdir(root):
         raise FileNotFoundError("The Desktop folder isn't available.")
@@ -166,7 +230,7 @@ def save_summary_file(desktop, messages, summary):
         raise ValueError("There are no email summaries to save.")
     generated = datetime.datetime.now().astimezone()
     report = (
-        "# Unread email summary\n\n"
+        "# Email summary\n\n"
         f"- Generated: {generated.strftime('%A, %d %B %Y at %I:%M %p %Z')}\n"
         f"- Messages summarized: {len(messages)}\n\n"
         "---\n\n"
@@ -198,19 +262,34 @@ def save_summary_file(desktop, messages, summary):
     return destination
 
 
-def send_message(recipient, subject, body):
+def send_message(recipient, subject, body, *, thread_id=None):
     """Send one plain-text email; the caller must get explicit user confirmation first."""
     address = recipient.strip()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s.]+", address):
         raise ValueError("That email address doesn't look valid.")
     message = email.message.EmailMessage()
     message["To"] = address
-    message["Subject"] = " ".join(subject.split())[:240]
+    clean_subject = " ".join(subject.split())[:240]
+    message["Subject"] = clean_subject
     message.set_content(body[:20000])
     encoded = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
     service = _service()
+    request_body = {"raw": encoded}
+    if thread_id:
+        messages = get_thread(thread_id)
+        if messages:
+            last_id = messages[-1].get("message_id", "").strip()
+            references = " ".join(value for value in
+                                  (messages[-1].get("references", "").strip(), last_id) if value)
+            if last_id:
+                message["In-Reply-To"] = last_id
+            if references:
+                message["References"] = references[:1500]
+            encoded = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+            request_body["raw"] = encoded
+        request_body["threadId"] = str(thread_id)
     return service.users().messages().send(
-        userId="me", body={"raw": encoded}
+        userId="me", body=request_body
     ).execute()
 
 

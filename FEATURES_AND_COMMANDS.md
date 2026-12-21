@@ -129,6 +129,15 @@ Saved facts are stored locally by DAN.
 
 Set up from the menu: **Set up Gmail**. Select a Google OAuth Desktop client JSON file and complete Google sign-in/permissions.
 
+- Open the dashboard: choose **Email Intelligence** from DAN’s orb menu, or say **“Open Email Intelligence.”** Without Gmail credentials it shows four marked demo examples; those cannot be replied to or used for reminders.
+- Search: say **“Find all unpaid invoice emails,” “Show customer enquiries that I haven’t answered,”** or **“Find emails containing meeting requests.”** The dashboard searches a bounded window of up to 100 messages from the last 90 days.
+- The dashboard classifies messages, flags urgent and unanswered threads, and extracts sender, subject, possible deadlines, payment amounts, and action sentences. Categories and flags are heuristic; inspect the original message before acting.
+- Use **Summarize selected** or **Daily summary** for an AI summary. Email content is sent to the configured AI provider for these summaries and for reply drafts. The daily summary covers today’s inbox messages; the voice command **“Summarize important emails from today”** also saves a Markdown report to Desktop.
+- **Draft reply** uses up to eight recent messages in the selected Gmail conversation and supports Professional, Friendly, Formal, and Concise tones. Edit recipient, subject, and body, then choose **Review and send…** and explicitly confirm. Replies are threaded when Gmail provides the conversation metadata.
+- **Add follow-up** stores a local reminder. Enter dates as `YYYY-MM-DD` to get overdue marking; reminder records are local and are not sent to a calendar service. Complete reminders from the dashboard.
+- The local audit log stores UTC timestamps, action/status labels, and a short hash of the message ID; it does not store email text or addresses. Follow-up records include sender and subject so you can identify them later.
+- Google Cloud setup: enable the Gmail API, create an OAuth client ID for a **Desktop app**, download the client JSON, and select it with **Connect Gmail**. Existing Google consent uses Gmail read-only access plus Gmail send permission for explicitly confirmed replies. Credentials are stored in Windows Credential Manager on Windows. Reconnect if Google reports missing scopes. Gmail API Python packages remain optional until you connect.
+
 - Summarize unread messages: **“Summarize my unread emails”** or **“Summarize my inbox.”** DAN fetches up to 10 unread inbox messages and saves a Markdown report to Desktop. Requires Gmail setup and an AI key.
 - Draft a contextual reply: **“Draft a reply to the latest email saying I can attend Friday”** or **“Reply to Project update about asking for the new deadline.”** DAN looks only through up to 10 unread inbox messages, asks the configured AI provider to draft using the selected message, and opens the existing review dialog. The email is not sent until you confirm it. Requires Gmail setup and an AI key.
 - Draft an email: **“Compose email to name@example.com about rescheduling our meeting.”**

@@ -12,6 +12,10 @@ Email contents are sent to the configured AI provider for that requested
 summary. DAN saves a formatted Markdown report on your Desktop. Say
 "compose email to name@example.com about ..." to draft a message;
 DAN shows the recipient, subject, and body and sends only after you confirm.
+The Email Intelligence dashboard is available from the orb menu or by saying
+"open Email Intelligence". It uses live Gmail when configured and clearly
+marked demo examples otherwise. AI summaries and reply drafts send email
+content to the selected AI provider.
 
 For screen tasks, say "look at my screen and ..." to share a screenshot with
 the configured AI provider. Say "click at 300, 200", "type ...", "press ...",
