@@ -27,3 +27,21 @@ class AgentMemoryTests(unittest.TestCase):
                 self.assertEqual(memory.launch_known_app(home, "spotify", discover, launch, lambda _: True), (hit, True))
             discover.assert_called_once()
             self.assertEqual(launch.call_count, 2)
+
+    def test_command_usage_and_fresh_dispatch(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as home:
+            first = Mock(return_value=False)
+            second = Mock(return_value=True)
+            for value in ("old", "new"):
+                routes = {"first": (first, ()), "second": (second, (value,))}
+                self.assertTrue(memory.dispatch_repeatable(home, "same command", routes))
+            first.assert_called_once()
+            second.assert_called_with("new")
+            with sqlite3.connect(Path(home) / "agent-memory.sqlite3") as db:
+                self.assertEqual(db.execute("SELECT route,uses FROM command_routes_v1").fetchone(), ("second", 2))
+            db.close()
+            second.return_value = False
+            first.return_value = True
+            self.assertTrue(memory.dispatch_repeatable(home, "same command", routes))
+            self.assertEqual(first.call_count, 2)

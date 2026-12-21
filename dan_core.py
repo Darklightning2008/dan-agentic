@@ -1826,23 +1826,20 @@ class Brain(QObject):
                 return say(f"Do you want me to {label} the computer? Say yes to confirm or no to cancel.",
                            "happy", f"Do you want me to {label} the computer? Say yes to confirm or no to cancel.")
 
-        if self.handle_time(t, say):
+        from dan_agent_memory import dispatch_repeatable
+        # Memory and mailbox commands can depend on current conversational state.
+        if self.handle_memory(raw, t, say) or self.handle_email(raw, t, say):
             return
-        if self.handle_memory(raw, t, say):
-            return
-        if self.handle_email(raw, t, say):
-            return
-        if self.handle_business_report(raw, say):
-            return
-        if self.handle_spreadsheet_analysis(raw, say):
-            return
-        if self.handle_file_summary(raw, say):
-            return
-        if self.handle_desktop_tasks(t, say):
-            return
-        if self.handle_screen_commands(raw, say):
-            return
-        if self.handle_create(raw, say):                          # before anything that keys on words in names
+        routes = {
+            "time": (self.handle_time, (t, say)),
+            "business_report": (self.handle_business_report, (raw, say)),
+            "spreadsheet": (self.handle_spreadsheet_analysis, (raw, say)),
+            "file_summary": (self.handle_file_summary, (raw, say)),
+            "desktop_tasks": (self.handle_desktop_tasks, (t, say)),
+            "screen": (self.handle_screen_commands, (raw, say)),
+            "create": (self.handle_create, (raw, say)),
+        }
+        if dispatch_repeatable(_HOME, raw, routes):
             return
         if "screenshot" in t or "screen shot" in t or "capture screen" in t:
             self.ui_action.emit("screenshot")
