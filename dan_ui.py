@@ -2769,7 +2769,11 @@ class SimpleWorkflowComposerWindow(Panel):
 
     def __init__(self, dog):
         super().__init__("DAN AUTOMATIONS", (760, 760), "workflow_simple")
-        self.setWindowFlag(Qt.WindowStaysOnTopHint, False)
+        self.setWindowFlags(Qt.Window)
+        self.setWindowTitle("DAN · Workflows")
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.root.setStyleSheet("QFrame#root { background: #191d26; border: none; }")
+        self.root.layout().itemAt(0).widget().hide()
         self.dog = dog
         self.workflows = dan_workflows.load_workflows(_HOME)
         self.workflow = dan_workflows.new_workflow()
@@ -2782,7 +2786,7 @@ class SimpleWorkflowComposerWindow(Panel):
         self.signals = WorkflowRuntimeSignals()
         self.signals.drafted.connect(self._drafted)
 
-        self.body.addWidget(QLabel("Create a small automation. Describe the result, review the steps, then save or run it."))
+
         saved_row = QHBoxLayout()
         saved_row.addWidget(QLabel("Saved workflows"))
         self.saved = QComboBox()
@@ -2843,12 +2847,23 @@ class SimpleWorkflowComposerWindow(Panel):
             button.clicked.connect(callback)
             self.step_buttons.append(button)
             step_row.addWidget(button)
-        self.body.addLayout(step_row)
+        edit_toggle = QPushButton("Edit steps")
+        edit_toggle.setCheckable(True)
+        self.body.addWidget(edit_toggle, 0, Qt.AlignLeft)
+        step_tools = QWidget()
+        step_tools.setLayout(step_row)
+        step_tools.hide()
+        edit_toggle.toggled.connect(step_tools.setVisible)
+        self.body.addWidget(step_tools)
 
         self.history = QListWidget()
         self.history.setMaximumHeight(90)
         self.history.itemDoubleClicked.connect(self._show_run)
-        self.body.addWidget(QLabel("Recent runs · double-click for details"))
+        history_toggle = QPushButton("Run history")
+        history_toggle.setCheckable(True)
+        self.history.hide()
+        history_toggle.toggled.connect(self.history.setVisible)
+        self.body.addWidget(history_toggle, 0, Qt.AlignLeft)
         self.body.addWidget(self.history)
 
         action_row = QHBoxLayout()
@@ -2887,7 +2902,8 @@ class SimpleWorkflowComposerWindow(Panel):
         self.saved.addItem("New workflow", None)
         selected = 0
         for index, item in enumerate(self.workflows, 1):
-            state = "Enabled" if item.get("enabled") else "Disabled"
+            manual = any(n["type"] == "manual_trigger" for n in item["nodes"])
+            state = "On demand" if manual else "Enabled" if item.get("enabled") else "Paused"
             self.saved.addItem(f"{item['name']} · {state}", item["id"])
             if item["id"] == select_id or (select_id is None and item["id"] == self._loaded_id):
                 selected = index
@@ -2978,7 +2994,7 @@ class SimpleWorkflowComposerWindow(Panel):
                 description = dan_workflows.node_description(node)
             except (KeyError, TypeError):
                 description = "Needs configuration"
-            self.steps.addItem(f"{index}. {node.get('label', 'Step')} · {description}")
+            self.steps.addItem(f"{index}. {description}")
         trigger_index = self.trigger_choice.findData(self.trigger_node.get("type"))
         self.trigger_choice.blockSignals(True)
         self.trigger_choice.setCurrentIndex(max(0, trigger_index))
@@ -2989,7 +3005,9 @@ class SimpleWorkflowComposerWindow(Panel):
         self.enable_button.setText("Disable automation" if self.workflow.get("enabled") else
                                    "Manual workflow" if manual else "Enable automation")
         self.save_button.setText("Save and run once" if manual else "Save active workflow" if self.workflow.get("enabled") else "Save and enable")
-        self.run_button.setVisible(not manual)
+        self.run_button.setVisible(not manual or self.read_only)
+        self.save_button.setVisible(not self.read_only and not self.workflow.get("enabled"))
+        self.enable_button.setVisible(not manual and bool(self.workflow.get("enabled")))
         self.enable_button.setToolTip("Manual workflows run only when you choose Review and run."
                                       if manual and not self.workflow.get("enabled") else "")
         self.enable_button.setEnabled(self.trigger_node.get("type") != "manual_trigger"
@@ -3021,7 +3039,7 @@ class SimpleWorkflowComposerWindow(Panel):
         if not self.read_only and self._is_dirty() and not self._confirm_replace():
             return
         self.busy = True
-        self.draft_button.setEnabled(False)
+        self._render()
         self.status.setText("DAN is preparing a short, ordered step list…")
 
         self.pending_draft_phrase = request
@@ -3038,6 +3056,7 @@ class SimpleWorkflowComposerWindow(Panel):
     def _drafted(self, workflow):
         self.busy = False
         if isinstance(workflow, dict) and workflow.get("error"):
+            self.review_requested_draft = False
             self.status.setText(workflow["error"])
             self._render()
             return

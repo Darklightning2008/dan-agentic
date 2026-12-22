@@ -504,6 +504,22 @@ def generate_simple_workflow(request):
     request = request.strip()
     if not request or len(request) > 4000:
         raise ValueError("Describe a workflow in up to 4,000 characters.")
+    timer = re.fullmatch(
+        r"(?:(?:my task is )?(?:to )?create (?:a )?(?:manual )?(?:workflow|or a flow)"
+        r"(?: (?:called|named) ([\w -]+?))?[.,:]\s*)?"
+        r"wait (\d+) (seconds?|minutes?)[, ]+(?:then )?notify me (?:that |when )?(.+?)[.!]?",
+        request, re.I)
+    if timer:
+        name, count, unit, message = timer.groups()
+        trigger = node_default("manual_trigger", "trigger")
+        wait = node_default("wait", "wait")
+        wait["config"] = {"seconds": int(count) * (60 if unit.lower().startswith("minute") else 1)}
+        notify = node_default("notify", "notify")
+        notify["config"] = {"message": message}
+        return validate_workflow({"id": uuid.uuid4().hex, "name": (name or "Reminder").strip(),
+                                  "enabled": False, "nodes": [trigger, wait, notify],
+                                  "edges": [{"from": "trigger", "to": "wait", "port": "main"},
+                                            {"from": "wait", "to": "notify", "port": "main"}]})
     from dan_ai import ai_complete, llm_cfg
 
     config = llm_cfg()
