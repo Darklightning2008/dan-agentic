@@ -2853,7 +2853,7 @@ class SimpleWorkflowComposerWindow(Panel):
 
         action_row = QHBoxLayout()
         self.save_button = QPushButton("Save workflow")
-        self.save_button.clicked.connect(self._save)
+        self.save_button.clicked.connect(self._save_and_start)
         action_row.addWidget(self.save_button)
         self.enable_button = QPushButton("Enable schedule")
         self.enable_button.clicked.connect(self._toggle_enabled)
@@ -2988,6 +2988,8 @@ class SimpleWorkflowComposerWindow(Panel):
         manual = self.trigger_node.get("type") == "manual_trigger"
         self.enable_button.setText("Disable automation" if self.workflow.get("enabled") else
                                    "Manual workflow" if manual else "Enable automation")
+        self.save_button.setText("Save and run once" if manual else "Save active workflow" if self.workflow.get("enabled") else "Save and enable")
+        self.run_button.setVisible(not manual)
         self.enable_button.setToolTip("Manual workflows run only when you choose Review and run."
                                       if manual and not self.workflow.get("enabled") else "")
         self.enable_button.setEnabled(self.trigger_node.get("type") != "manual_trigger"
@@ -3274,6 +3276,14 @@ class SimpleWorkflowComposerWindow(Panel):
             self.status.setText(str(error))
             return False
 
+    def _save_and_start(self):
+        if self.trigger_node["type"] == "manual_trigger":
+            self._run()
+        elif self.workflow.get("enabled"):
+            self._save()
+        else:
+            self._toggle_enabled()
+
     def _toggle_enabled(self):
         try:
             workflow = self._build_workflow()
@@ -3299,9 +3309,10 @@ class SimpleWorkflowComposerWindow(Panel):
                 if box.exec() != QMessageBox.Yes:
                     return
                 workflow["enabled"] = True
+            previous = self.workflow
             self.workflow = workflow
-            self._loaded_id = workflow["id"]
-            self._save()
+            if not self._save():
+                self.workflow = previous
         except (ValueError, OSError) as error:
             self.status.setText(str(error))
 
@@ -4583,6 +4594,10 @@ class Dog(QWidget):
             from dan_business import matches_order_request
             from dan_objectives import matches_invoice_request, requested_file
 
+            if re.fullmatch(r"(?:(?:hey )?(?:dan|jarvis)[ ,]+)?(?:what workflows are running|show running workflows|list active workflows)[?.!]?", text.strip(), re.I):
+                active = self.workflow_runner.active_tasks()
+                self.on_reply("\n".join(active) or "No workflows are running.", "idle")
+                return
             named = re.fullmatch(r"run (?:the |my )?workflow\s+(.+)", text.strip(), re.I)
             if named:
                 self._recall_workflow(named[1], by_name=True)
