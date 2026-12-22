@@ -2853,12 +2853,12 @@ class SimpleWorkflowComposerWindow(Panel):
 
         action_row = QHBoxLayout()
         self.save_button = QPushButton("Save workflow")
-        self.save_button.clicked.connect(self._save)
+        self.save_button.clicked.connect(self._save_and_start)
         action_row.addWidget(self.save_button)
         self.enable_button = QPushButton("Enable schedule")
         self.enable_button.clicked.connect(self._toggle_enabled)
         action_row.addWidget(self.enable_button)
-        self.run_button = QPushButton("Review and run")
+        self.run_button = QPushButton("Save and run once")
         self.run_button.setProperty("accent", True)
         self.run_button.clicked.connect(self._run)
         action_row.addWidget(self.run_button)
@@ -2909,6 +2909,7 @@ class SimpleWorkflowComposerWindow(Panel):
         self._load_workflow(workflow)
 
     def _load_workflow(self, workflow):
+        self.generated_phrase = ""
         self.workflow = copy.deepcopy(workflow)
         self._loaded_id = workflow["id"]
         self._saved_snapshot = copy.deepcopy(self.workflow)
@@ -2987,6 +2988,8 @@ class SimpleWorkflowComposerWindow(Panel):
         manual = self.trigger_node.get("type") == "manual_trigger"
         self.enable_button.setText("Disable automation" if self.workflow.get("enabled") else
                                    "Manual workflow" if manual else "Enable automation")
+        self.save_button.setText("Save and run once" if manual else "Save active workflow" if self.workflow.get("enabled") else "Save and enable")
+        self.run_button.setVisible(not manual)
         self.enable_button.setToolTip("Manual workflows run only when you choose Review and run."
                                       if manual and not self.workflow.get("enabled") else "")
         self.enable_button.setEnabled(self.trigger_node.get("type") != "manual_trigger"
@@ -3021,6 +3024,8 @@ class SimpleWorkflowComposerWindow(Panel):
         self.draft_button.setEnabled(False)
         self.status.setText("DAN is preparing a short, ordered step list…")
 
+        self.pending_draft_phrase = request
+
         def draft():
             try:
                 result = dan_workflows.generate_simple_workflow(request)
@@ -3036,6 +3041,7 @@ class SimpleWorkflowComposerWindow(Panel):
             self.status.setText(workflow["error"])
             self._render()
             return
+        self.generated_phrase = getattr(self, "pending_draft_phrase", "")
         self.workflow = copy.deepcopy(workflow)
         triggers = [node for node in workflow["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES]
         self.trigger_node = copy.deepcopy(triggers[0])
@@ -3049,6 +3055,10 @@ class SimpleWorkflowComposerWindow(Panel):
         self.status.setText(f"Draft ready: {len(self.step_nodes)} ordered steps. Review, edit, then save or run.")
         self._refresh_saved()
         self._refresh_history()
+
+        if getattr(self, "review_requested_draft", False):
+            self.review_requested_draft = False
+            QTimer.singleShot(0, self._run)
 
     def _confirm_replace(self):
         box = QMessageBox(self)
@@ -3255,14 +3265,24 @@ class SimpleWorkflowComposerWindow(Panel):
             self.workflow = workflow
             self._loaded_id = workflow["id"]
             self._saved_snapshot = copy.deepcopy(workflow)
+            from dan_agent_memory import workflow_phrase
+            workflow_phrase(_HOME, getattr(self, "generated_phrase", ""), workflow["id"])
             self._refresh_saved(workflow["id"])
             self._render()
             self._refresh_history()
-            self.status.setText(f"Saved '{workflow['name']}' as a disabled workflow.")
+            self.status.setText(f"Saved {workflow['name']}. Say “run workflow {workflow['name']}” to use it again.")
             return True
         except (ValueError, OSError) as error:
             self.status.setText(str(error))
             return False
+
+    def _save_and_start(self):
+        if self.trigger_node["type"] == "manual_trigger":
+            self._run()
+        elif self.workflow.get("enabled"):
+            self._save()
+        else:
+            self._toggle_enabled()
 
     def _toggle_enabled(self):
         try:
@@ -3289,9 +3309,10 @@ class SimpleWorkflowComposerWindow(Panel):
                 if box.exec() != QMessageBox.Yes:
                     return
                 workflow["enabled"] = True
+            previous = self.workflow
             self.workflow = workflow
-            self._loaded_id = workflow["id"]
-            self._save()
+            if not self._save():
+                self.workflow = previous
         except (ValueError, OSError) as error:
             self.status.setText(str(error))
 
@@ -3314,10 +3335,11 @@ class SimpleWorkflowComposerWindow(Panel):
         box.setWindowTitle("Review workflow run")
         box.setIcon(QMessageBox.Question)
         box.setText(f"Run '{workflow['name']}' now?")
-        box.setInformativeText("Check the ordered actions below. Nothing runs until you confirm.")
+        box.setInformativeText(details)
+
         box.setDetailedText(details)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.button(QMessageBox.Yes).setText("Run workflow")
+        box.button(QMessageBox.Yes).setText("Save and run once")
         box.button(QMessageBox.No).setText("Cancel")
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
@@ -3328,6 +3350,8 @@ class SimpleWorkflowComposerWindow(Panel):
                 self.status.setText(str(error))
             else:
                 self.status.setText("Run cancelled. Nothing was executed.")
+            return
+        if self._is_dirty() and not self._save():
             return
         try:
             run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "run", True)
@@ -4195,6 +4219,13 @@ class Dog(QWidget):
         QApplication.instance().aboutToQuit.connect(self.stop_call_audio_server)
         threading.Thread(target=get_app_index, daemon=True).start()                                   # scan installed apps
         self.voice.start()
+        from dan_agent_memory import invoice_folder
+        from dan_csv_arrivals import CsvArrivals
+        self.csv_arrivals = CsvArrivals(invoice_folder(_HOME))
+        self.csv_queue = []
+        self.csv_timer = QTimer(self)
+        self.csv_timer.timeout.connect(self._offer_new_csv)
+        self.csv_timer.start(3000)
 
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -4259,6 +4290,8 @@ class Dog(QWidget):
         from dan_business import ORDER_WORKFLOW_ID
         from dan_objectives import INVOICE_WORKFLOW_ID
 
+        self._command_event("workflow result", execution.get("workflow", "Workflow"),
+                            run_id=execution.get("id"), status=execution.get("status"))
         workflow_id = execution.get("workflow_id")
         if workflow_id in {INVOICE_WORKFLOW_ID, ORDER_WORKFLOW_ID}:
             dialog, self.invoice_progress_dialog = self.invoice_progress_dialog, None
@@ -4510,11 +4543,34 @@ class Dog(QWidget):
         self.say_bubble("Listening...", 9)
         ping()
 
-    def on_heard(self, text):
-        self.submit(text, quote=True)
+    def _offer_new_csv(self):
+        from dan_agent_memory import invoice_folder
+        from dan_csv_arrivals import CsvArrivals
+        folder = invoice_folder(_HOME)
+        if folder != self.csv_arrivals.root:
+            self.csv_arrivals = CsvArrivals(folder)
+            self.csv_queue.clear()
+        self.csv_queue.extend(self.csv_arrivals.poll())
+        if not self.csv_queue or self.invoice_progress_dialog is not None or QApplication.activeModalWidget():
+            return
+        path = self.csv_queue.pop(0)
+        if Path(path).is_file():
+            self._review_invoice_objective(path)
 
-    def submit(self, text, quote=True, *, typed=False):
+    def _command_event(self, kind, text, **details):
+        dan_workflows._append_record(os.path.join(_HOME, "command_audit.json"),
+                                     dict(at=time.time(), event=kind, text=text[:1000], **details))
+
+    def on_heard(self, text):
+        request_id = uuid.uuid4().hex
+        self._command_event("heard", text, request_id=request_id)
+        self.submit(text, quote=True, request_id=request_id)
+
+    def submit(self, text, quote=True, *, typed=False, request_id=None):
         """Send what the user typed/said to DAN (with a waiting screen snip, if any)."""
+        if re.fullmatch(r"(?:hey\s+)?(?:dan[, ]+)?(?:quit|exit)(?:\s+dan)?[.!?]?", text.strip(), re.I):
+            self._confirm_quit()
+            return
         self.chat_log.append(("you", text))
         self.last_learning_prompt = text
         self.reveal(10)
@@ -4538,15 +4594,56 @@ class Dog(QWidget):
             from dan_business import matches_order_request
             from dan_objectives import matches_invoice_request, requested_file
 
-            if typed and matches_order_request(text):
+            if re.fullmatch(r"(?:(?:hey )?(?:dan|jarvis)[ ,]+)?(?:what workflows are running|show running workflows|list active workflows)[?.!]?", text.strip(), re.I):
+                active = self.workflow_runner.active_tasks()
+                self.on_reply("\n".join(active) or "No workflows are running.", "idle")
+                return
+            named = re.fullmatch(r"run (?:the |my )?workflow\s+(.+)", text.strip(), re.I)
+            if named:
+                self._recall_workflow(named[1], by_name=True)
+                return
+            from dan_operations import operation_request
+            job = operation_request(text)
+            if job:
+                self._review_operations(job)
+                return
+            if matches_order_request(text):
                 self._review_order_objective()
                 return
-            if matches_invoice_request(text):
+            if matches_invoice_request(text) and not re.match(r"^(?:plan\b|my task is\b)", text.strip(), re.I):
                 self._review_invoice_objective(requested_file(text, invoice_folder(_HOME)) or invoice_folder(_HOME))
                 return
-        threading.Thread(target=self.brain.handle, args=(text, img, img_mode), daemon=True).start()
+        def voice_reply(message, mood, spoken):
+            self._command_event("response", spoken or message, request_id=request_id)
+            self.brain.reply.emit(message, mood, spoken)
+        callback = {"reply_callback": voice_reply} if request_id else {}
+        threading.Thread(target=self.brain.handle, args=(text, img, img_mode), kwargs=callback, daemon=True).start()
 
-    def _review_order_objective(self):
+    def _review_operations(self, job):
+        from dan_operations import saved_inputs
+        owner = self.chat if self.chat is not None and self.chat.isVisible() else self
+        if job == "choose":
+            options = ["Fulfillment — check shortages and prepare customer updates", "Receivables — check pending and overdue invoices"]
+            choice, ok = QInputDialog.getItem(owner, "Operations manager", "Which job should DAN run?", options, 0, False)
+            if not ok:
+                self.on_reply("Operations cancelled.", "idle")
+                return
+            job = "fulfillment" if choice == options[0] else "receivables"
+        paths = saved_inputs(_HOME, job)
+        if paths:
+            options = ["Reuse these files", "Choose new files"]
+            choice, ok = QInputDialog.getItem(owner, "Operations inputs", "\n".join(paths), options, 0, False)
+            if not ok:
+                self.on_reply("Operations cancelled.", "idle")
+                return
+            if choice == options[1]:
+                paths = []
+        if job == "fulfillment":
+            self._review_order_objective(paths, operations=True)
+        else:
+            self._review_invoice_objective(paths[0] if paths else None, operations=True)
+
+    def _review_order_objective(self, paths=None, *, operations=False):
         from dan_business import order_plan
 
         if self.invoice_progress_dialog is not None:
@@ -4554,10 +4651,13 @@ class Dog(QWidget):
             return
         owner = self.chat if self.chat is not None and self.chat.isVisible() else self
         file_filter = "Order and inventory files (*.csv *.xlsx)"
-        orders, _ = QFileDialog.getOpenFileName(owner, "Choose orders file", "", file_filter)
-        inventory = ""
-        if orders:
-            inventory, _ = QFileDialog.getOpenFileName(owner, "Choose inventory file", "", file_filter)
+        if paths:
+            orders, inventory = paths
+        else:
+            orders, _ = QFileDialog.getOpenFileName(owner, "Choose orders file", "", file_filter)
+            inventory = ""
+            if orders:
+                inventory, _ = QFileDialog.getOpenFileName(owner, "Choose inventory file", "", file_filter)
         if not orders or not inventory:
             self.on_reply("Order analysis cancelled before reading the inputs.", "idle")
             return
@@ -4587,6 +4687,9 @@ class Dog(QWidget):
             action = "orders_specialist" if include_specialist else "orders"
             run_id = dan_workflows.record_run_review(_HOME, workflow["id"], action, approved)
             if approved:
+                if operations:
+                    from dan_operations import remember_inputs
+                    remember_inputs(_HOME, "fulfillment", [orders, inventory])
                 self.order_report_capture = []
                 self.active_order_workflow = copy.deepcopy(workflow)
                 self._start_invoice_workflow(workflow, owner, run_id)
@@ -4596,7 +4699,7 @@ class Dog(QWidget):
             return
         self.on_reply("Order analysis declined. The files were not read or changed.", "idle")
 
-    def _review_invoice_objective(self, path=None):
+    def _review_invoice_objective(self, path=None, *, operations=False):
         from dan_objectives import invoice_plan
 
         if self.invoice_progress_dialog is not None:
@@ -4630,6 +4733,9 @@ class Dog(QWidget):
             try:
                 run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "invoice", approved)
                 if approved:
+                    if operations:
+                        from dan_operations import remember_inputs
+                        remember_inputs(_HOME, "receivables", [path])
                     self._start_invoice_workflow(workflow, owner, run_id)
                     return
             except (OSError, ValueError, RuntimeError) as error:
@@ -5053,7 +5159,46 @@ class Dog(QWidget):
         self.email_intelligence.raise_()
         self.email_intelligence.activateWindow()
 
+    def _confirm_quit(self):
+        if getattr(self, "quit_prompt_open", False):
+            return
+        self.quit_prompt_open = True
+        try:
+            owner = QApplication.activeModalWidget() or self
+            approved = QMessageBox.question(owner, "Quit DAN?", "Stop active work and exit DAN?",
+                                            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) == QMessageBox.Yes
+            self._command_event("quit", "approved" if approved else "cancelled")
+            if approved:
+                self.workflow_runner.stop()
+                QApplication.quit()
+        finally:
+            self.quit_prompt_open = False
+
+    def _recall_workflow(self, phrase, by_name=False):
+        from dan_agent_memory import workflow_phrase
+        workflow_id = None if by_name else workflow_phrase(_HOME, phrase)
+        if not by_name and not workflow_id:
+            return False
+        matches = [w for w in dan_workflows.load_workflows(_HOME)
+                   if (w["name"].casefold() == phrase.strip(" .!?").casefold() if by_name else w["id"] == workflow_id)]
+        if len(matches) != 1:
+            if by_name:
+                self.on_reply("Choose a saved workflow by its exact name.", "idle")
+            return False
+        self.open_workflow_builder()
+        editor = self.workflow_builder
+        if editor.busy:
+            editor.status.setText("A workflow is already in progress.")
+            return True
+        if editor.step_nodes and editor._is_dirty() and not editor._confirm_discard("review a saved workflow"):
+            return True
+        editor._load_workflow(matches[0])
+        editor._run()
+        return True
+
     def open_workflow_builder(self, request=""):
+        if request and self._recall_workflow(request):
+            return
         if self.workflow_builder is None:
             self.workflow_builder = SimpleWorkflowComposerWindow(self)
             if not self.workflow_builder.saved_pos:
@@ -5064,10 +5209,12 @@ class Dog(QWidget):
         self.workflow_builder.raise_()
         self.workflow_builder.activateWindow()
         if request and not self.workflow_builder.busy:
+            self.workflow_builder.review_requested_draft = True
             QTimer.singleShot(0, self.workflow_builder._draft_workflow)
 
     # --- screenshot, screen snip & file conversion (GUI thread) -------------
     def on_ui_action(self, what):
+        self._command_event("requested action", what.split(":", 1)[0])
         if what == "install_requirements":
             self.install_requirements_file()
         elif what == "install_package_picker":

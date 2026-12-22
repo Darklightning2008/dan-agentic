@@ -353,8 +353,8 @@ class Voice(QObject):
     @staticmethod
     def _whisper_model():
         if Voice.whisper is None and not Voice.whisper_loading:
-            Voice._load_whisper_model()
-        deadline = time.monotonic() + 180
+            threading.Thread(target=Voice._load_whisper_model, daemon=True).start()
+        deadline = time.monotonic() + 0.35
         while Voice.whisper_loading and time.monotonic() < deadline:
             time.sleep(0.1)
         if Voice.whisper_loading:
@@ -372,7 +372,7 @@ class Voice(QObject):
         segments, _ = model.transcribe(
             audio, language=lang, beam_size=1, temperature=0.0,
             compression_ratio_threshold=2.0, log_prob_threshold=-0.8, no_speech_threshold=0.5,
-            hotwords="DAN, Jarvis, Chrome",
+            hotwords="DAN, CSV, Excel, invoice, inventory, workflow, fulfillment",
             vad_filter=True,
             vad_parameters=dict(threshold=0.5, min_silence_duration_ms=450, speech_pad_ms=250),
             condition_on_previous_text=False,
@@ -398,6 +398,7 @@ class Voice(QObject):
         if self._started:
             return
         self._started = True
+        threading.Thread(target=Voice._load_whisper_model, daemon=True).start()
         if SYSTEM == "Windows":
             self.hotkey_listener = CopilotKeyListener(self.copilot_pressed.emit, self.status.emit)
             self.hotkey_listener.start()
@@ -716,6 +717,19 @@ def play_mp3(path):
 
 _edge_warned = False
 
+def _speak_local(text):
+    if not pyttsx3:
+        return False
+    try:
+        engine = pyttsx3.init()
+        engine.setProperty("rate", 175)
+        engine.say(text)
+        engine.runAndWait()
+        return True
+    except Exception:
+        return False
+
+
 def speak(text):
     """Natural voice: Microsoft neural voice via edge-tts (internet). Falls back to the best Windows voice."""
     if MUTED["v"]:
@@ -724,6 +738,8 @@ def speak(text):
     def run():
         global _edge_warned
         with _tts_lock:
+            if SYSTEM == "Windows" and len(text) <= 100 and _speak_local(text):
+                return
             if edge_tts and SYSTEM == "Windows":
                 try:
                     vid, rate, pitch = VOICES[CURRENT["voice"]]
@@ -738,13 +754,5 @@ def speak(text):
                         _edge_warned = True
                         print("[DAN] edge-tts failed, using the robotic fallback voice:")
                         traceback.print_exc()
-            if pyttsx3:
-                try:
-                    e = pyttsx3.init(); e.setProperty("rate", 175)
-                    for v in e.getProperty("voices"):
-                        if any(k in v.name for k in ("David", "Mark", "George", "Ryan", "Guy")):
-                            e.setProperty("voice", v.id); break
-                    e.say(text); e.runAndWait()
-                except Exception:
-                    pass
+            _speak_local(text)
     threading.Thread(target=run, daemon=True).start()

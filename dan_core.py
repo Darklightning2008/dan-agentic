@@ -1828,6 +1828,9 @@ class Brain(QObject):
 
         from dan_agent_memory import dispatch_repeatable
         # Memory and mailbox commands can depend on current conversational state.
+        goal = re.match(r"^(?:plan (?:and (?:run|execute) )?(?:a |the |my )?(?:task|workflow|goal)|my task is)[: ,]+(.+)$", raw.strip(), re.I)
+        if goal and not img:
+            return draft_workflow(goal[1])
         if self.handle_memory(raw, t, say) or self.handle_email(raw, t, say):
             return
         routes = {
