@@ -4538,6 +4538,11 @@ class Dog(QWidget):
             from dan_business import matches_order_request
             from dan_objectives import matches_invoice_request, requested_file
 
+            from dan_operations import operation_request
+            job = operation_request(text)
+            if job:
+                self._review_operations(job)
+                return
             if typed and matches_order_request(text):
                 self._review_order_objective()
                 return
@@ -4546,7 +4551,31 @@ class Dog(QWidget):
                 return
         threading.Thread(target=self.brain.handle, args=(text, img, img_mode), daemon=True).start()
 
-    def _review_order_objective(self):
+    def _review_operations(self, job):
+        from dan_operations import saved_inputs
+        owner = self.chat if self.chat is not None and self.chat.isVisible() else self
+        if job == "choose":
+            options = ["Fulfillment — check shortages and prepare customer updates", "Receivables — check pending and overdue invoices"]
+            choice, ok = QInputDialog.getItem(owner, "Operations manager", "Which job should DAN run?", options, 0, False)
+            if not ok:
+                self.on_reply("Operations cancelled.", "idle")
+                return
+            job = "fulfillment" if choice == options[0] else "receivables"
+        paths = saved_inputs(_HOME, job)
+        if paths:
+            options = ["Reuse these files", "Choose new files"]
+            choice, ok = QInputDialog.getItem(owner, "Operations inputs", "\n".join(paths), options, 0, False)
+            if not ok:
+                self.on_reply("Operations cancelled.", "idle")
+                return
+            if choice == options[1]:
+                paths = []
+        if job == "fulfillment":
+            self._review_order_objective(paths, operations=True)
+        else:
+            self._review_invoice_objective(paths[0] if paths else None, operations=True)
+
+    def _review_order_objective(self, paths=None, *, operations=False):
         from dan_business import order_plan
 
         if self.invoice_progress_dialog is not None:
@@ -4554,10 +4583,13 @@ class Dog(QWidget):
             return
         owner = self.chat if self.chat is not None and self.chat.isVisible() else self
         file_filter = "Order and inventory files (*.csv *.xlsx)"
-        orders, _ = QFileDialog.getOpenFileName(owner, "Choose orders file", "", file_filter)
-        inventory = ""
-        if orders:
-            inventory, _ = QFileDialog.getOpenFileName(owner, "Choose inventory file", "", file_filter)
+        if paths:
+            orders, inventory = paths
+        else:
+            orders, _ = QFileDialog.getOpenFileName(owner, "Choose orders file", "", file_filter)
+            inventory = ""
+            if orders:
+                inventory, _ = QFileDialog.getOpenFileName(owner, "Choose inventory file", "", file_filter)
         if not orders or not inventory:
             self.on_reply("Order analysis cancelled before reading the inputs.", "idle")
             return
@@ -4587,6 +4619,9 @@ class Dog(QWidget):
             action = "orders_specialist" if include_specialist else "orders"
             run_id = dan_workflows.record_run_review(_HOME, workflow["id"], action, approved)
             if approved:
+                if operations:
+                    from dan_operations import remember_inputs
+                    remember_inputs(_HOME, "fulfillment", [orders, inventory])
                 self.order_report_capture = []
                 self.active_order_workflow = copy.deepcopy(workflow)
                 self._start_invoice_workflow(workflow, owner, run_id)
@@ -4596,7 +4631,7 @@ class Dog(QWidget):
             return
         self.on_reply("Order analysis declined. The files were not read or changed.", "idle")
 
-    def _review_invoice_objective(self, path=None):
+    def _review_invoice_objective(self, path=None, *, operations=False):
         from dan_objectives import invoice_plan
 
         if self.invoice_progress_dialog is not None:
@@ -4630,6 +4665,9 @@ class Dog(QWidget):
             try:
                 run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "invoice", approved)
                 if approved:
+                    if operations:
+                        from dan_operations import remember_inputs
+                        remember_inputs(_HOME, "receivables", [path])
                     self._start_invoice_workflow(workflow, owner, run_id)
                     return
             except (OSError, ValueError, RuntimeError) as error:
