@@ -897,6 +897,7 @@ class WorkflowRunner:
         self._thread = None
         self._lock = threading.Lock()
         self._running = set()
+        self._active_cancels = {}
         self._pending_lock = threading.Lock()
         self._pending = {}
 
@@ -909,6 +910,9 @@ class WorkflowRunner:
 
     def stop(self):
         self._stop.set()
+        with self._lock:
+            for cancel in self._active_cancels.values():
+                cancel.set()
         with self._pending_lock:
             self._pending.clear()
 
@@ -944,7 +948,10 @@ class WorkflowRunner:
         with self._lock:
             if workflow["id"] in self._running:
                 return
+            if self._stop.is_set():
+                return
             self._running.add(workflow["id"])
+            self._active_cancels[workflow["id"]] = options.setdefault("cancel_event", threading.Event())
         try:
             execution = run_workflow(workflow, self.desktop_dir, notify_override or self.notify,
                                      trigger_data=trigger_data, home=self.home, **options)
@@ -964,6 +971,7 @@ class WorkflowRunner:
             self.on_result(execution)
         finally:
             with self._lock:
+                self._active_cancels.pop(workflow["id"], None)
                 self._running.discard(workflow["id"])
             if run_source == "automatic":
                 self._drain_pending(workflow["id"])

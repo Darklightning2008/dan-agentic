@@ -128,3 +128,16 @@ def dispatch_repeatable(home, command, routes):
     finally:
         if db is not None:
             db.close()
+
+
+def workflow_phrase(home, phrase, workflow_id=None):
+    """Remember a reviewed workflow by its normalized spoken or typed request."""
+    import hashlib
+    normalized = " ".join(phrase.casefold().strip(" .!?").split())
+    if not normalized:
+        return None
+    key = hashlib.sha256(normalized.encode()).hexdigest()
+    try:
+        return setting(home, "workflow_phrase", key, value=workflow_id)
+    except sqlite3.Error:
+        return None

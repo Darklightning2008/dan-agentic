@@ -717,6 +717,19 @@ def play_mp3(path):
 
 _edge_warned = False
 
+def _speak_local(text):
+    if not pyttsx3:
+        return False
+    try:
+        engine = pyttsx3.init()
+        engine.setProperty("rate", 175)
+        engine.say(text)
+        engine.runAndWait()
+        return True
+    except Exception:
+        return False
+
+
 def speak(text):
     """Natural voice: Microsoft neural voice via edge-tts (internet). Falls back to the best Windows voice."""
     if MUTED["v"]:
@@ -725,6 +738,8 @@ def speak(text):
     def run():
         global _edge_warned
         with _tts_lock:
+            if SYSTEM == "Windows" and len(text) <= 100 and _speak_local(text):
+                return
             if edge_tts and SYSTEM == "Windows":
                 try:
                     vid, rate, pitch = VOICES[CURRENT["voice"]]
@@ -739,13 +754,5 @@ def speak(text):
                         _edge_warned = True
                         print("[DAN] edge-tts failed, using the robotic fallback voice:")
                         traceback.print_exc()
-            if pyttsx3:
-                try:
-                    e = pyttsx3.init(); e.setProperty("rate", 175)
-                    for v in e.getProperty("voices"):
-                        if any(k in v.name for k in ("David", "Mark", "George", "Ryan", "Guy")):
-                            e.setProperty("voice", v.id); break
-                    e.say(text); e.runAndWait()
-                except Exception:
-                    pass
+            _speak_local(text)
     threading.Thread(target=run, daemon=True).start()

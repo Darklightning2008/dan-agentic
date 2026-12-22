@@ -2858,7 +2858,7 @@ class SimpleWorkflowComposerWindow(Panel):
         self.enable_button = QPushButton("Enable schedule")
         self.enable_button.clicked.connect(self._toggle_enabled)
         action_row.addWidget(self.enable_button)
-        self.run_button = QPushButton("Review and run")
+        self.run_button = QPushButton("Save and run once")
         self.run_button.setProperty("accent", True)
         self.run_button.clicked.connect(self._run)
         action_row.addWidget(self.run_button)
@@ -2909,6 +2909,7 @@ class SimpleWorkflowComposerWindow(Panel):
         self._load_workflow(workflow)
 
     def _load_workflow(self, workflow):
+        self.generated_phrase = ""
         self.workflow = copy.deepcopy(workflow)
         self._loaded_id = workflow["id"]
         self._saved_snapshot = copy.deepcopy(self.workflow)
@@ -3021,6 +3022,8 @@ class SimpleWorkflowComposerWindow(Panel):
         self.draft_button.setEnabled(False)
         self.status.setText("DAN is preparing a short, ordered step list…")
 
+        self.pending_draft_phrase = request
+
         def draft():
             try:
                 result = dan_workflows.generate_simple_workflow(request)
@@ -3036,6 +3039,7 @@ class SimpleWorkflowComposerWindow(Panel):
             self.status.setText(workflow["error"])
             self._render()
             return
+        self.generated_phrase = getattr(self, "pending_draft_phrase", "")
         self.workflow = copy.deepcopy(workflow)
         triggers = [node for node in workflow["nodes"] if node["type"] in dan_workflows.TRIGGER_TYPES]
         self.trigger_node = copy.deepcopy(triggers[0])
@@ -3049,6 +3053,10 @@ class SimpleWorkflowComposerWindow(Panel):
         self.status.setText(f"Draft ready: {len(self.step_nodes)} ordered steps. Review, edit, then save or run.")
         self._refresh_saved()
         self._refresh_history()
+
+        if getattr(self, "review_requested_draft", False):
+            self.review_requested_draft = False
+            QTimer.singleShot(0, self._run)
 
     def _confirm_replace(self):
         box = QMessageBox(self)
@@ -3255,10 +3263,12 @@ class SimpleWorkflowComposerWindow(Panel):
             self.workflow = workflow
             self._loaded_id = workflow["id"]
             self._saved_snapshot = copy.deepcopy(workflow)
+            from dan_agent_memory import workflow_phrase
+            workflow_phrase(_HOME, getattr(self, "generated_phrase", ""), workflow["id"])
             self._refresh_saved(workflow["id"])
             self._render()
             self._refresh_history()
-            self.status.setText(f"Saved '{workflow['name']}' as a disabled workflow.")
+            self.status.setText(f"Saved {workflow['name']}. Say “run workflow {workflow['name']}” to use it again.")
             return True
         except (ValueError, OSError) as error:
             self.status.setText(str(error))
@@ -3314,10 +3324,11 @@ class SimpleWorkflowComposerWindow(Panel):
         box.setWindowTitle("Review workflow run")
         box.setIcon(QMessageBox.Question)
         box.setText(f"Run '{workflow['name']}' now?")
-        box.setInformativeText("Check the ordered actions below. Nothing runs until you confirm.")
+        box.setInformativeText(details)
+
         box.setDetailedText(details)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.button(QMessageBox.Yes).setText("Run workflow")
+        box.button(QMessageBox.Yes).setText("Save and run once")
         box.button(QMessageBox.No).setText("Cancel")
         box.setDefaultButton(QMessageBox.No)
         box.setEscapeButton(QMessageBox.No)
@@ -3328,6 +3339,8 @@ class SimpleWorkflowComposerWindow(Panel):
                 self.status.setText(str(error))
             else:
                 self.status.setText("Run cancelled. Nothing was executed.")
+            return
+        if self._is_dirty() and not self._save():
             return
         try:
             run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "run", True)
@@ -4544,6 +4557,9 @@ class Dog(QWidget):
 
     def submit(self, text, quote=True, *, typed=False, request_id=None):
         """Send what the user typed/said to DAN (with a waiting screen snip, if any)."""
+        if re.fullmatch(r"(?:hey\s+)?(?:dan[, ]+)?(?:quit|exit)(?:\s+dan)?[.!?]?", text.strip(), re.I):
+            self._confirm_quit()
+            return
         self.chat_log.append(("you", text))
         self.last_learning_prompt = text
         self.reveal(10)
@@ -4567,6 +4583,10 @@ class Dog(QWidget):
             from dan_business import matches_order_request
             from dan_objectives import matches_invoice_request, requested_file
 
+            named = re.fullmatch(r"run (?:the |my )?workflow\s+(.+)", text.strip(), re.I)
+            if named:
+                self._recall_workflow(named[1], by_name=True)
+                return
             from dan_operations import operation_request
             job = operation_request(text)
             if job:
@@ -5124,7 +5144,46 @@ class Dog(QWidget):
         self.email_intelligence.raise_()
         self.email_intelligence.activateWindow()
 
+    def _confirm_quit(self):
+        if getattr(self, "quit_prompt_open", False):
+            return
+        self.quit_prompt_open = True
+        try:
+            owner = QApplication.activeModalWidget() or self
+            approved = QMessageBox.question(owner, "Quit DAN?", "Stop active work and exit DAN?",
+                                            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) == QMessageBox.Yes
+            self._command_event("quit", "approved" if approved else "cancelled")
+            if approved:
+                self.workflow_runner.stop()
+                QApplication.quit()
+        finally:
+            self.quit_prompt_open = False
+
+    def _recall_workflow(self, phrase, by_name=False):
+        from dan_agent_memory import workflow_phrase
+        workflow_id = None if by_name else workflow_phrase(_HOME, phrase)
+        if not by_name and not workflow_id:
+            return False
+        matches = [w for w in dan_workflows.load_workflows(_HOME)
+                   if (w["name"].casefold() == phrase.strip(" .!?").casefold() if by_name else w["id"] == workflow_id)]
+        if len(matches) != 1:
+            if by_name:
+                self.on_reply("Choose a saved workflow by its exact name.", "idle")
+            return False
+        self.open_workflow_builder()
+        editor = self.workflow_builder
+        if editor.busy:
+            editor.status.setText("A workflow is already in progress.")
+            return True
+        if editor.step_nodes and editor._is_dirty() and not editor._confirm_discard("review a saved workflow"):
+            return True
+        editor._load_workflow(matches[0])
+        editor._run()
+        return True
+
     def open_workflow_builder(self, request=""):
+        if request and self._recall_workflow(request):
+            return
         if self.workflow_builder is None:
             self.workflow_builder = SimpleWorkflowComposerWindow(self)
             if not self.workflow_builder.saved_pos:
@@ -5135,6 +5194,7 @@ class Dog(QWidget):
         self.workflow_builder.raise_()
         self.workflow_builder.activateWindow()
         if request and not self.workflow_builder.busy:
+            self.workflow_builder.review_requested_draft = True
             QTimer.singleShot(0, self.workflow_builder._draft_workflow)
 
     # --- screenshot, screen snip & file conversion (GUI thread) -------------
