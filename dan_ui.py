@@ -4195,6 +4195,13 @@ class Dog(QWidget):
         QApplication.instance().aboutToQuit.connect(self.stop_call_audio_server)
         threading.Thread(target=get_app_index, daemon=True).start()                                   # scan installed apps
         self.voice.start()
+        from dan_agent_memory import invoice_folder
+        from dan_csv_arrivals import CsvArrivals
+        self.csv_arrivals = CsvArrivals(invoice_folder(_HOME))
+        self.csv_queue = []
+        self.csv_timer = QTimer(self)
+        self.csv_timer.timeout.connect(self._offer_new_csv)
+        self.csv_timer.start(3000)
 
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -4259,6 +4266,8 @@ class Dog(QWidget):
         from dan_business import ORDER_WORKFLOW_ID
         from dan_objectives import INVOICE_WORKFLOW_ID
 
+        self._command_event("workflow result", execution.get("workflow", "Workflow"),
+                            run_id=execution.get("id"), status=execution.get("status"))
         workflow_id = execution.get("workflow_id")
         if workflow_id in {INVOICE_WORKFLOW_ID, ORDER_WORKFLOW_ID}:
             dialog, self.invoice_progress_dialog = self.invoice_progress_dialog, None
@@ -4510,10 +4519,30 @@ class Dog(QWidget):
         self.say_bubble("Listening...", 9)
         ping()
 
-    def on_heard(self, text):
-        self.submit(text, quote=True)
+    def _offer_new_csv(self):
+        from dan_agent_memory import invoice_folder
+        from dan_csv_arrivals import CsvArrivals
+        folder = invoice_folder(_HOME)
+        if folder != self.csv_arrivals.root:
+            self.csv_arrivals = CsvArrivals(folder)
+            self.csv_queue.clear()
+        self.csv_queue.extend(self.csv_arrivals.poll())
+        if not self.csv_queue or self.invoice_progress_dialog is not None or QApplication.activeModalWidget():
+            return
+        path = self.csv_queue.pop(0)
+        if Path(path).is_file():
+            self._review_invoice_objective(path)
 
-    def submit(self, text, quote=True, *, typed=False):
+    def _command_event(self, kind, text, **details):
+        dan_workflows._append_record(os.path.join(_HOME, "command_audit.json"),
+                                     dict(at=time.time(), event=kind, text=text[:1000], **details))
+
+    def on_heard(self, text):
+        request_id = uuid.uuid4().hex
+        self._command_event("heard", text, request_id=request_id)
+        self.submit(text, quote=True, request_id=request_id)
+
+    def submit(self, text, quote=True, *, typed=False, request_id=None):
         """Send what the user typed/said to DAN (with a waiting screen snip, if any)."""
         self.chat_log.append(("you", text))
         self.last_learning_prompt = text
@@ -4543,13 +4572,17 @@ class Dog(QWidget):
             if job:
                 self._review_operations(job)
                 return
-            if typed and matches_order_request(text):
+            if matches_order_request(text):
                 self._review_order_objective()
                 return
-            if matches_invoice_request(text):
+            if matches_invoice_request(text) and not re.match(r"^(?:plan\b|my task is\b)", text.strip(), re.I):
                 self._review_invoice_objective(requested_file(text, invoice_folder(_HOME)) or invoice_folder(_HOME))
                 return
-        threading.Thread(target=self.brain.handle, args=(text, img, img_mode), daemon=True).start()
+        def voice_reply(message, mood, spoken):
+            self._command_event("response", spoken or message, request_id=request_id)
+            self.brain.reply.emit(message, mood, spoken)
+        callback = {"reply_callback": voice_reply} if request_id else {}
+        threading.Thread(target=self.brain.handle, args=(text, img, img_mode), kwargs=callback, daemon=True).start()
 
     def _review_operations(self, job):
         from dan_operations import saved_inputs
@@ -5106,6 +5139,7 @@ class Dog(QWidget):
 
     # --- screenshot, screen snip & file conversion (GUI thread) -------------
     def on_ui_action(self, what):
+        self._command_event("requested action", what.split(":", 1)[0])
         if what == "install_requirements":
             self.install_requirements_file()
         elif what == "install_package_picker":
