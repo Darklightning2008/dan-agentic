@@ -102,7 +102,7 @@ VOICES = {
 
 DEFAULT_VOICE = "DAN - British male (Ryan)"
 
-ACC1, ACC2, ACC3 = "#6EE7F9", "#8AA4FF", "#B794FF"
+ACC1, ACC2, ACC3 = "#f1cc89", "#e4ba6e", "#a78348"
 
 CYAN = ACC1
 
@@ -2103,14 +2103,14 @@ def find_docs(query, roots, hint=None, latest=False, kinds=DOC_EXT, count=1):
 
 STYLE = (
     f"QWidget{{color:{TEXT};font-family:'Segoe UI';font-size:10pt;}}"
-    f"QFrame#root{{background:rgba(17,20,29,242);border:1px solid rgba(255,255,255,26);border-radius:26px;}}"
+    f"QFrame#root{{background:#211e19;border:1px solid rgba(255,255,255,26);border-radius:10px;}}"
     f"QLabel#title{{color:{MUTED_C};font-size:8pt;letter-spacing:4px;}}"
     f"QLineEdit{{background:rgba(255,255,255,14);border:1px solid rgba(255,255,255,20);border-radius:19px;"
     f"padding:8px 15px;selection-background-color:{ACC2};}}"
     f"QLineEdit:focus{{border:1px solid {ACC2};}}"
     f"QListWidget{{background:transparent;border:none;outline:none;}}"
     f"QListWidget::item{{background:rgba(255,255,255,12);border-radius:14px;padding:9px 10px;margin:3px 2px;}}"
-    f"QListWidget::item:selected{{background:rgba(138,164,255,70);color:{TEXT};}}"
+    f"QListWidget::item:selected{{background:#58462b;color:{TEXT};}}"
     f"QPushButton{{background:rgba(255,255,255,16);border:none;border-radius:16px;padding:7px 14px;}}"
     f"QPushButton:hover{{background:rgba(255,255,255,36);}}"
     f"QPushButton#chip{{padding:5px 12px;font-size:9pt;border-radius:14px;}}"
@@ -2128,10 +2128,10 @@ STYLE = (
     f"QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{{height:0;}}"
     f"QSizeGrip{{background:transparent;}}")
 
-MENU_QSS = (f"QMenu{{background:rgba(17,20,29,246);color:{TEXT};border:1px solid rgba(255,255,255,30);"
+MENU_QSS = (f"QMenu{{background:#28231b;color:{TEXT};border:1px solid rgba(255,255,255,30);"
             f"border-radius:14px;padding:6px;font-family:'Segoe UI';font-size:10pt;}}"
             "QMenu::item{padding:7px 24px 7px 14px;border-radius:9px;margin:1px 2px;}"
-            "QMenu::item:selected{background:rgba(138,164,255,85);}"
+            "QMenu::item:selected{background:#58462b;}"
             "QMenu::separator{height:1px;background:rgba(255,255,255,26);margin:5px 10px;}")
 
 

@@ -141,3 +141,54 @@ def workflow_phrase(home, phrase, workflow_id=None):
         return setting(home, "workflow_phrase", key, value=workflow_id)
     except sqlite3.Error:
         return None
+
+
+FINANCE_INTENTS = {"review finances": "review", "compare bank export": "bank"}
+
+
+def finance_intent(home, text):
+    """Resolve or teach explicit finance phrases. Stored values are intent IDs."""
+    import hashlib
+
+    def normalize(phrase):
+        return " ".join(phrase.casefold().strip(" .!?").split())
+
+    def key(phrase):
+        return hashlib.sha256(phrase.encode()).hexdigest()
+
+    command = normalize(text)
+    teach = re.fullmatch(r'teach dan "(?P<phrase>[^"]{3,100})" to (?P<target>.+)', command)
+    forget = re.fullmatch(r'forget finance command "(?P<phrase>[^"]{3,100})"', command)
+    try:
+        if teach:
+            phrase = normalize(teach["phrase"])
+            target = FINANCE_INTENTS.get(teach["target"])
+            if not target or phrase in FINANCE_INTENTS or not phrase or phrase.startswith(("teach ", "forget ")):
+                return None, "Teach a custom phrase for review finances or compare bank export."
+            setting(home, "finance_phrase", key(phrase), value=target)
+            return None, f'Learned "{phrase}" for {teach["target"]}.'
+        if forget:
+            setting(home, "finance_phrase", key(normalize(forget["phrase"])), delete=True)
+            return None, "Forgot that finance command."
+        if len(command) > 100 or not command:
+            return None, None
+        intent = FINANCE_INTENTS.get(command) or setting(home, "finance_phrase", key(command))
+        return (intent if intent in FINANCE_INTENTS.values() else None), None
+    except sqlite3.Error:
+        return FINANCE_INTENTS.get(command), None
+
+
+def suggest_finance_phrase(home, intent):
+    """Offer one shortcut after three successful runs for the same intent."""
+    phrase = {"review": "money check", "bank": "bank check"}.get(intent)
+    if not phrase:
+        return None
+    try:
+        previous = setting(home, "finance_suggestion", intent)
+        if previous == "offered" or finance_intent(home, phrase)[0]:
+            return None
+        count = int(previous or 0) + 1
+        setting(home, "finance_suggestion", intent, value="offered" if count >= 3 else str(count))
+        return phrase if count >= 3 else None
+    except (sqlite3.Error, ValueError):
+        return None

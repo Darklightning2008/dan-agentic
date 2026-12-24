@@ -22,7 +22,7 @@ def operation_request(text):
 def saved_inputs(home, job):
     try:
         values = json.loads(setting(home, "operations_inputs", job) or "[]")
-        count = 2 if job == "fulfillment" else 1
+        count = 2 if job in {"fulfillment", "finance"} else 1
         if isinstance(values, list) and len(values) == count and all(
                 isinstance(path, str) and Path(path).is_absolute() and Path(path).is_file() for path in values):
             return values

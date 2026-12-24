@@ -74,17 +74,47 @@ def _libraries():
     return Request, Credentials, InstalledAppFlow, build
 
 
-def configure_account(client_secrets_path):
-    """Run Google's desktop OAuth flow and save the user's Gmail token locally."""
-    _, _, InstalledAppFlow, build = _libraries()
-    if not os.path.isfile(client_secrets_path):
-        raise FileNotFoundError("The selected Google OAuth client JSON file does not exist.")
-    flow = InstalledAppFlow.from_client_secrets_file(client_secrets_path, SCOPES)
-    credentials = flow.run_local_server(port=0, prompt="consent", access_type="offline")
+def desktop_client_path():
+    """Optional deployment-supplied Google Desktop OAuth registration."""
+    path = os.environ.get("DAN_GMAIL_CLIENT_JSON", "").strip()
+    return path if path and os.path.isfile(path) else None
+
+
+def can_sign_in_directly():
+    if desktop_client_path():
+        return True
+    _, Credentials, _, _ = _libraries()
+    with _LOCK:
+        saved = _read_saved_credentials(Credentials)
+    return bool(saved and saved.client_id and saved.client_secret)
+
+
+def configure_account(client_secrets_path=None):
+    """Open Google's browser sign-in with the configured or previously used client."""
+    _, Credentials, InstalledAppFlow, build = _libraries()
+    path = client_secrets_path or desktop_client_path()
+    if path:
+        if not os.path.isfile(path):
+            raise FileNotFoundError("The selected Google OAuth client JSON file does not exist.")
+        flow = InstalledAppFlow.from_client_secrets_file(path, SCOPES, autogenerate_code_verifier=True)
+    else:
+        with _LOCK:
+            saved = _read_saved_credentials(Credentials)
+        if not saved or not saved.client_id or not saved.client_secret:
+            raise RuntimeError("DAN needs a registered Google Desktop OAuth client before sign-in can open.")
+        flow = InstalledAppFlow.from_client_config({"installed": {
+            "client_id": saved.client_id, "client_secret": saved.client_secret,
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "redirect_uris": ["http://localhost"],
+        }}, SCOPES, autogenerate_code_verifier=True)
+    credentials = flow.run_local_server(port=0, prompt="select_account consent", access_type="offline",
+                                       timeout_seconds=180)
+    service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
+    address = service.users().getProfile(userId="me").execute()["emailAddress"]
     with _LOCK:
         _save_credentials(credentials)
-    service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
-    return service.users().getProfile(userId="me").execute()["emailAddress"]
+    return address
 
 
 def _credentials():
@@ -92,11 +122,17 @@ def _credentials():
     with _LOCK:
         credentials = _read_saved_credentials(Credentials)
         if credentials is None:
-            raise RuntimeError("Gmail isn't connected yet. Right-click DAN and choose Set up Gmail.")
+            raise RuntimeError("Gmail isn't connected yet. Open the DAN dashboard, then Tools → Gmail settings.")
         if not credentials.has_scopes(SCOPES):
             raise RuntimeError("Gmail permissions changed. Set up Gmail again to approve the requested permissions.")
         if credentials.expired and credentials.refresh_token:
-            credentials.refresh(Request())
+            from google.auth.exceptions import RefreshError
+            try:
+                credentials.refresh(Request())
+            except RefreshError as error:
+                if "invalid_grant" in str(error):
+                    raise RuntimeError("Gmail authorization expired or was revoked. Reconnect via Dashboard → Tools → Gmail settings.") from None
+                raise
             _save_credentials(credentials)
     return credentials
 
@@ -311,3 +347,35 @@ def is_configured():
 
         return bool(read_api_secret("gmail_oauth_token"))
     return os.path.isfile(_token_path())
+
+
+def find_invoice_threads(address, invoice_id, *, service=None, include_body=False):
+    """Require an exact participant and invoice reference, with optional body checks."""
+    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", address):
+        raise ValueError("Enter the customer's exact email address.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{1,49}", invoice_id):
+        raise ValueError("Enter a 2–50 character invoice reference using letters, digits, dashes or underscores.")
+    service = service or _service()
+    messages = service.users().messages()
+    field = "" if include_body else "subject:"
+    query = f'{{from:{address} to:{address}}} {field}"{invoice_id}"'
+    candidates = messages.list(userId="me", q=query, maxResults=20).execute()
+    reference = re.compile(r"(?<![\w-])" + re.escape(invoice_id) + r"(?![\w-])", re.I)
+    matched = {}
+    for item in candidates.get("messages", []):
+        raw = messages.get(userId="me", id=item["id"], format="metadata",
+                           metadataHeaders=["From", "To", "Subject", "Date"]).execute()
+        headers = _headers(raw)
+        addresses = {value.casefold() for _, value in email.utils.getaddresses(
+                     [headers.get("from", ""), headers.get("to", "")])}
+        subject = headers.get("subject", "")
+        thread = raw.get("threadId")
+        if address.casefold() not in addresses or not thread or thread in matched:
+            continue
+        found = reference.search(subject)
+        if not found and include_body:
+            full = messages.get(userId="me", id=item["id"], format="full").execute()
+            found = reference.search(_body_from_payload(full.get("payload") or {}))
+        if found:
+            matched[thread] = (thread, subject[:180], headers.get("date", "")[:100])
+    return list(matched.values())

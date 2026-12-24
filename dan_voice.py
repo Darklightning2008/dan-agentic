@@ -372,7 +372,7 @@ class Voice(QObject):
         segments, _ = model.transcribe(
             audio, language=lang, beam_size=1, temperature=0.0,
             compression_ratio_threshold=2.0, log_prob_threshold=-0.8, no_speech_threshold=0.5,
-            hotwords="DAN, CSV, Excel, invoice, inventory, workflow, fulfillment",
+            hotwords="DAN, CSV, Excel, invoice, invoice email, Gmail, inventory, workflow, fulfillment",
             vad_filter=True,
             vad_parameters=dict(threshold=0.5, min_silence_duration_ms=450, speech_pad_ms=250),
             condition_on_previous_text=False,
