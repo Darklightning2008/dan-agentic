@@ -5,12 +5,20 @@ import io
 import re
 
 ALIASES = {"invoice_amount": "amount", "invoice_total": "amount", "paid_amount": "amount_paid",
-           "payment_status": "status", "payment_due_date": "due_date"}
+           "payment_status": "status", "payment_due_date": "due_date", "total_amount": "amount",
+           "billed_amount": "amount", "date_paid": "paid_date", "due_on": "due_date",
+           "invoice_number": "invoice_id", "customer_name": "customer", "billing_email": "customer_email"}
 
 
 def column_name(value):
     name = re.sub(r"[\s-]+", "_", value.strip().casefold())
     return ALIASES.get(name, name)
+
+
+class InvoiceRow(list):
+    def __init__(self, values, source_line):
+        super().__init__(values)
+        self.source_line = source_line
 
 
 def invoice_csv_rows(data, check_cancelled, notes):
@@ -58,6 +66,6 @@ def invoice_csv_rows(data, check_cancelled, notes):
                         values[pos] = value.replace(",", "")
             if any(cell.strip().lower() in {"subtotal", "total", "grand total"} for cell in values):
                 raise ValueError(f"Possible summary row at CSV line {rows.line_num}. Remove it or label the invoice clearly.")
-        yield values
+        yield InvoiceRow(values, rows.line_num)
     if repeated:
         notes.append(f"Skipped {repeated} repeated header rows.")

@@ -45,3 +45,22 @@ class AgentMemoryTests(unittest.TestCase):
             first.return_value = True
             self.assertTrue(memory.dispatch_repeatable(home, "same command", routes))
             self.assertEqual(first.call_count, 2)
+
+    def test_explicit_finance_teaching_can_be_corrected_and_forgotten(self):
+        with tempfile.TemporaryDirectory() as home:
+            phrase = "Friday review"
+            self.assertEqual(memory.finance_intent(home, phrase), (None, None))
+            memory.finance_intent(home, 'Teach DAN "Friday review" to review finances')
+            self.assertEqual(memory.finance_intent(home, "Friday   REVIEW!")[0], "review")
+            memory.finance_intent(home, 'Teach DAN "Friday review" to compare bank export')
+            self.assertEqual(memory.finance_intent(home, phrase)[0], "bank")
+            memory.finance_intent(home, 'Forget finance command "Friday review"')
+            self.assertEqual(memory.finance_intent(home, phrase), (None, None))
+
+    def test_repeat_suggestion_is_not_saved_without_approval(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.assertIsNone(memory.suggest_finance_phrase(home, "review"))
+            self.assertIsNone(memory.suggest_finance_phrase(home, "review"))
+            self.assertEqual(memory.suggest_finance_phrase(home, "review"), "money check")
+            self.assertIsNone(memory.finance_intent(home, "money check")[0])
+            self.assertIsNone(memory.suggest_finance_phrase(home, "review"))

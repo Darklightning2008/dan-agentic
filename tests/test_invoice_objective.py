@@ -92,3 +92,42 @@ class InvoiceObjectiveTests(unittest.TestCase):
         cancel = dialog.canceled.connect.call_args.args[0]
         cancel()
         self.assertTrue(dog.workflow_runner.run.call_args.kwargs["cancel_event"].is_set())
+
+    def test_aging_reconciles_with_overdue_balance(self):
+        from datetime import date, timedelta
+
+        today = date.today()
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home, "aging.csv")
+            path.write_text(
+                "amount,amount_paid,status,due_date\n"
+                f"100,20,open,{today - timedelta(days=30)}\n"
+                f"60,10,open,{today - timedelta(days=31)}\n"
+                "20,0,overdue,\n"
+                f"70,0,open,{today}\n"
+                "40,0,open,\n", encoding="utf-8")
+            message = dan_objectives.summarize_invoices(path)["message"]
+            self.assertIn("Pending: 5 totaling 260.00", message)
+            self.assertIn("overdue: 3 totaling 150.00", message)
+            self.assertIn("1-30 days: 80.00", message)
+            self.assertIn("31-60 days: 50.00", message)
+            self.assertIn("Age unknown: 20.00", message)
+            self.assertIn("Due today or in the next 7 days: 1 totaling 70.00", message)
+            self.assertIn("Collection priority: invoice table row 3, 50.00 outstanding", message)
+            self.assertIn("Unsent reminder draft", message)
+            self.assertIn("Next collection candidates", message)
+            self.assertIn("table row 2: 80.00", message)
+            self.assertIn("Pending with no due date: 1 totaling 40.00", message)
+
+    def test_repeated_late_payer_and_duplicate_invoice_detection(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home, "customers.csv")
+            prefix = "invoice_id,customer,amount,status,due_date,paid_date\n"
+            rows = ("A,Example,20,paid,2000-01-01,2000-01-02\n"
+                    "B,example,40,paid,2000-02-01,2000-02-03\n")
+            path.write_text(prefix + rows)
+            report = dan_objectives.summarize_invoices(path)["message"]
+            self.assertIn("1 customer groups have two or more recorded late payments", report)
+            path.write_text(prefix + rows + "A,Example,20,paid,2000-01-01,2000-01-02\n")
+            with self.assertRaisesRegex(ValueError, "Duplicate invoice ID"):
+                dan_objectives.summarize_invoices(path)

@@ -121,7 +121,7 @@ class Snip(QWidget):
         super().__init__()
         self.shot = shot
         self.a = self.b = None
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool)
         self.setCursor(Qt.CrossCursor)
         self.setGeometry(QApplication.primaryScreen().geometry())
 
@@ -192,7 +192,7 @@ class Panel(QWidget):
     def __init__(self, title, size, key):
         super().__init__()
         self.key = key
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setStyleSheet(STYLE)
         conf = load_conf()
@@ -1650,6 +1650,10 @@ class WorkflowBuilderWindow(Panel):
 
 
 class WorkflowRuntimeSignals(QObject):
+    finance_email_result = Signal(str)
+    scheduled_finance_contact = Signal(object)
+    bank_check_success = Signal()
+    finance_files_found = Signal(object)
     drafted = Signal(object)
     finished = Signal(object)
     notification = Signal(str)
@@ -2769,7 +2773,11 @@ class SimpleWorkflowComposerWindow(Panel):
 
     def __init__(self, dog):
         super().__init__("DAN AUTOMATIONS", (760, 760), "workflow_simple")
-        self.setWindowFlag(Qt.WindowStaysOnTopHint, False)
+        self.setWindowFlags(Qt.Window)
+        self.setWindowTitle("DAN · Workflows")
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.root.setStyleSheet("QFrame#root { background: #211e19; border: none; }")
+        self.root.layout().itemAt(0).widget().hide()
         self.dog = dog
         self.workflows = dan_workflows.load_workflows(_HOME)
         self.workflow = dan_workflows.new_workflow()
@@ -2782,7 +2790,7 @@ class SimpleWorkflowComposerWindow(Panel):
         self.signals = WorkflowRuntimeSignals()
         self.signals.drafted.connect(self._drafted)
 
-        self.body.addWidget(QLabel("Create a small automation. Describe the result, review the steps, then save or run it."))
+
         saved_row = QHBoxLayout()
         saved_row.addWidget(QLabel("Saved workflows"))
         self.saved = QComboBox()
@@ -2843,12 +2851,23 @@ class SimpleWorkflowComposerWindow(Panel):
             button.clicked.connect(callback)
             self.step_buttons.append(button)
             step_row.addWidget(button)
-        self.body.addLayout(step_row)
+        edit_toggle = QPushButton("Edit steps")
+        edit_toggle.setCheckable(True)
+        self.body.addWidget(edit_toggle, 0, Qt.AlignLeft)
+        step_tools = QWidget()
+        step_tools.setLayout(step_row)
+        step_tools.hide()
+        edit_toggle.toggled.connect(step_tools.setVisible)
+        self.body.addWidget(step_tools)
 
         self.history = QListWidget()
         self.history.setMaximumHeight(90)
         self.history.itemDoubleClicked.connect(self._show_run)
-        self.body.addWidget(QLabel("Recent runs · double-click for details"))
+        history_toggle = QPushButton("Run history")
+        history_toggle.setCheckable(True)
+        self.history.hide()
+        history_toggle.toggled.connect(self.history.setVisible)
+        self.body.addWidget(history_toggle, 0, Qt.AlignLeft)
         self.body.addWidget(self.history)
 
         action_row = QHBoxLayout()
@@ -2887,7 +2906,8 @@ class SimpleWorkflowComposerWindow(Panel):
         self.saved.addItem("New workflow", None)
         selected = 0
         for index, item in enumerate(self.workflows, 1):
-            state = "Enabled" if item.get("enabled") else "Disabled"
+            manual = any(n["type"] == "manual_trigger" for n in item["nodes"])
+            state = "On demand" if manual else "Enabled" if item.get("enabled") else "Paused"
             self.saved.addItem(f"{item['name']} · {state}", item["id"])
             if item["id"] == select_id or (select_id is None and item["id"] == self._loaded_id):
                 selected = index
@@ -2978,7 +2998,7 @@ class SimpleWorkflowComposerWindow(Panel):
                 description = dan_workflows.node_description(node)
             except (KeyError, TypeError):
                 description = "Needs configuration"
-            self.steps.addItem(f"{index}. {node.get('label', 'Step')} · {description}")
+            self.steps.addItem(f"{index}. {description}")
         trigger_index = self.trigger_choice.findData(self.trigger_node.get("type"))
         self.trigger_choice.blockSignals(True)
         self.trigger_choice.setCurrentIndex(max(0, trigger_index))
@@ -2989,7 +3009,9 @@ class SimpleWorkflowComposerWindow(Panel):
         self.enable_button.setText("Disable automation" if self.workflow.get("enabled") else
                                    "Manual workflow" if manual else "Enable automation")
         self.save_button.setText("Save and run once" if manual else "Save active workflow" if self.workflow.get("enabled") else "Save and enable")
-        self.run_button.setVisible(not manual)
+        self.run_button.setVisible(not manual or self.read_only)
+        self.save_button.setVisible(not self.read_only and not self.workflow.get("enabled"))
+        self.enable_button.setVisible(not manual and bool(self.workflow.get("enabled")))
         self.enable_button.setToolTip("Manual workflows run only when you choose Review and run."
                                       if manual and not self.workflow.get("enabled") else "")
         self.enable_button.setEnabled(self.trigger_node.get("type") != "manual_trigger"
@@ -3021,7 +3043,7 @@ class SimpleWorkflowComposerWindow(Panel):
         if not self.read_only and self._is_dirty() and not self._confirm_replace():
             return
         self.busy = True
-        self.draft_button.setEnabled(False)
+        self._render()
         self.status.setText("DAN is preparing a short, ordered step list…")
 
         self.pending_draft_phrase = request
@@ -3038,6 +3060,7 @@ class SimpleWorkflowComposerWindow(Panel):
     def _drafted(self, workflow):
         self.busy = False
         if isinstance(workflow, dict) and workflow.get("error"):
+            self.review_requested_draft = False
             self.status.setText(workflow["error"])
             self._render()
             return
@@ -3884,7 +3907,17 @@ class ChatMessage(QWidget):
 class ChatWindow(Panel):
     def __init__(self, dog):
         super().__init__("DAN", (470, 700), "chat")
-        self.setMinimumSize(420, 560)
+        self.setWindowFlags(Qt.Window)
+        self.setWindowTitle("DAN | Chat")
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.root.layout().itemAt(0).widget().hide()
+        self.setMinimumSize(420, 460)
+        if self.saved_pos is not None:
+            screen = QApplication.screenAt(self.pos()) or QApplication.primaryScreen()
+            bounds = screen.availableGeometry()
+            self.resize(min(self.width(), bounds.width() - 32), min(self.height(), bounds.height() - 64))
+            self.move(max(bounds.left(), min(self.x(), bounds.right() - self.width())),
+                      max(bounds.top(), min(self.y(), bounds.bottom() - self.height() - 36)))
         self.dog = dog
         self.messages = []
         self.thinking_message = None
@@ -3892,23 +3925,20 @@ class ChatWindow(Panel):
                            "QLabel#chatBrand { color: #E8EDF5; font-size: 15pt; font-weight: bold; "
                            "letter-spacing: 3px; }"
                            "QLabel#chatSubtitle { color: #8493AA; font-size: 8pt; letter-spacing: 1px; }"
-                           "QLabel#chatStatus { color: #78E6C2; font-size: 8pt; font-weight: bold; }"
-                           "QFrame#chatComposer { background: rgba(12, 17, 28, 225); "
-                           "border: 1px solid rgba(110, 231, 249, 55); border-radius: 18px; }"
+                           "QLabel#chatStatus { color: #e4ba6e; font-size: 8pt; font-weight: bold; }"
+                           "QFrame#chatComposer { background: #2b261e; "
+                           "border: 1px solid #645744; border-radius: 18px; }"
                            "QPlainTextEdit#chatInput { background: transparent; border: none; "
-                           "color: #E8EDF5; padding: 7px 10px; selection-background-color: #5369A8; }")
+                           "color: #E8EDF5; padding: 7px 10px; selection-background-color: #705533; }")
 
         identity = QHBoxLayout()
         brand = QVBoxLayout()
-        title = QLabel("DAN")
+        title = QLabel("Chat")
         title.setObjectName("chatBrand")
-        subtitle = QLabel("PERSONAL DESKTOP INTELLIGENCE")
-        subtitle.setObjectName("chatSubtitle")
         brand.addWidget(title)
-        brand.addWidget(subtitle)
         identity.addLayout(brand)
         identity.addStretch(1)
-        self.status_label = QLabel("●  READY")
+        self.status_label = QLabel("Ready")
         self.status_label.setObjectName("chatStatus")
         identity.addWidget(self.status_label, 0, Qt.AlignVCenter)
         self.body.addLayout(identity)
@@ -3931,7 +3961,7 @@ class ChatWindow(Panel):
         self.welcome_spacer.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Expanding)
         self.msgs.addWidget(self.welcome_spacer)
         self.welcome = self._build_welcome()
-        self.msgs.addWidget(self.welcome, 0, Qt.AlignHCenter)
+        self.msgs.addWidget(self.welcome)
         self.msgs.addStretch(1)
         self.scroll.setWidget(holder)
         self.body.addWidget(self.scroll, 1)
@@ -3944,9 +3974,9 @@ class ChatWindow(Panel):
 
         chips = QHBoxLayout()
         chips.setSpacing(6)
-        for label, fn in (("✂  Snip", lambda: dog.begin_capture("snip")),
-                          ("🖥  Screen", lambda: dog.begin_capture("full")),
-                          ("⌘  Build", lambda: dog.open_project_builder())):
+        for label, fn in (("Snip", lambda: dog.begin_capture("snip")),
+                          ("Screen", lambda: dog.begin_capture("full")),
+                          ("Build", lambda: dog.open_project_builder())):
             button = QPushButton(label)
             button.setObjectName("chip")
             button.setCursor(Qt.PointingHandCursor)
@@ -3972,20 +4002,21 @@ class ChatWindow(Panel):
         self.inp.viewport().setAutoFillBackground(False)
         self.inp.setStyleSheet(
             "QPlainTextEdit { background-color: rgba(0, 0, 0, 0); border: none; "
-            "color: #E8EDF5; padding: 7px 10px; selection-background-color: #5369A8; }")
-        self.inp.setPlaceholderText("Message DAN…  ·  Shift+Enter for a new line")
+            "color: #E8EDF5; padding: 7px 10px; selection-background-color: #705533; }")
+        self.inp.setPlaceholderText("Message DAN")
         self.inp.setMinimumHeight(42)
         self.inp.setMaximumHeight(112)
         self.inp.textChanged.connect(self._resize_composer)
+        self._resize_composer()
         self.inp.submitted.connect(self.send)
-        mic = QPushButton("🎙")
+        mic = QPushButton("Speak")
         mic.setToolTip("Speak a command")
-        mic.setProperty("round", True)
+        mic.setMinimumHeight(34)
         mic.setCursor(Qt.PointingHandCursor)
         mic.clicked.connect(dog.start_voice)
-        send = QPushButton("↑")
+        send = QPushButton("Send")
         send.setToolTip("Send message")
-        send.setProperty("round", True)
+        send.setMinimumHeight(34)
         send.setProperty("accent", True)
         send.setCursor(Qt.PointingHandCursor)
         send.clicked.connect(self.send)
@@ -3995,61 +4026,24 @@ class ChatWindow(Panel):
         self.body.addWidget(composer)
 
     def _build_welcome(self):
-        card = QFrame()
-        card.setObjectName("chatWelcome")
-        card.setMinimumWidth(280)
-        card.setMaximumWidth(410)
-        card.setMaximumHeight(260)
-        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        card.setStyleSheet(
-            "QFrame#chatWelcome { background: rgba(18, 30, 45, 205); "
-            "border: 1px solid rgba(110, 231, 249, 65); border-radius: 22px; }"
-            "QLabel#welcomeBadge { color: #82F0E7; background: rgba(110, 231, 249, 16); "
-            "border: 1px solid rgba(110, 231, 249, 90); border-radius: 27px; "
-            "font-size: 23pt; font-weight: bold; }"
-            "QLabel#welcomeTitle { color: #EEF4FF; font-size: 15pt; font-weight: bold; }"
-            "QLabel#welcomeCopy { color: #99A9BF; font-size: 9pt; }"
-            "QPushButton#welcomePrompt { color: #B9D7E8; background: rgba(110, 231, 249, 12); "
-            "border: 1px solid rgba(110, 231, 249, 36); border-radius: 12px; "
-            "padding: 7px 9px; font-size: 8pt; }"
-            "QPushButton#welcomePrompt:hover { color: #FFFFFF; "
-            "background: rgba(110, 231, 249, 28); border-color: rgba(110, 231, 249, 95); }")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 22, 20, 18)
+        welcome = QWidget()
+        layout = QVBoxLayout(welcome)
+        layout.setContentsMargins(12, 18, 12, 18)
         layout.setSpacing(10)
-
-        badge = QLabel("J")
-        badge.setObjectName("welcomeBadge")
-        badge.setAlignment(Qt.AlignCenter)
-        badge.setFixedSize(54, 54)
-        layout.addWidget(badge, 0, Qt.AlignHCenter)
-
-        title = QLabel("What shall we bring to life?")
-        title.setObjectName("welcomeTitle")
-        title.setAlignment(Qt.AlignCenter)
+        title = QLabel("What are you working on?")
+        title.setStyleSheet("font-size:17pt; font-weight:600;")
+        title.setWordWrap(True)
         layout.addWidget(title)
-
-        subtitle = QLabel("Ask, explore, or build something right from your desktop.")
-        subtitle.setObjectName("welcomeCopy")
-        subtitle.setWordWrap(True)
-        subtitle.setAlignment(Qt.AlignCenter)
-        layout.addWidget(subtitle)
-
-        suggestions = QGridLayout()
-        suggestions.setSpacing(6)
-        suggestions.setColumnStretch(0, 1)
-        suggestions.setColumnStretch(1, 1)
-        for index, (label, prompt) in enumerate((
-                ("Explain a concept", "Explain a concept to me"),
-                ("Build a website", "Open the project builder"),
-                ("Find a file", "Find a file on my Desktop"))):
+        for label, action in (
+            ("Open operations dashboard", self.dog.open_dashboard),
+            ("Open workflows", self.dog.open_workflow_builder),
+            ("Analyze my business finances", lambda: self._use_prompt("Analyze my business finances")),
+        ):
             button = QPushButton(label)
-            button.setObjectName("welcomePrompt")
-            button.setCursor(Qt.PointingHandCursor)
-            button.clicked.connect(lambda _checked=False, value=prompt: self._use_prompt(value))
-            suggestions.addWidget(button, index // 2, index % 2)
-        layout.addLayout(suggestions)
-        return card
+            button.setMinimumHeight(34)
+            button.clicked.connect(action)
+            layout.addWidget(button)
+        return welcome
 
     def _use_prompt(self, prompt):
         if prompt == "Open the project builder":
@@ -4079,7 +4073,7 @@ class ChatWindow(Panel):
         QTimer.singleShot(40, lambda: bar.setValue(bar.maximum()))
 
     def _mute_label(self):
-        self.mute_btn.setText("🔇" if MUTED["v"] else "🔊")
+        self.mute_btn.setText("Unmute" if MUTED["v"] else "Mute")
 
     def toggle_mute(self):
         MUTED["v"] = not MUTED["v"]
@@ -4143,7 +4137,7 @@ class Dog(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(NAME)
         self.resize(self.WIN_W, self.WIN_H)
@@ -4177,10 +4171,17 @@ class Dog(QWidget):
         self.agent_manager = None
         self.email_intelligence = None
         self.workflow_builder = None
+        self.dashboard = None
+        self.latest_finance_review = ""
         self.workflow_runtime_signals = WorkflowRuntimeSignals()
+        self.workflow_runtime_signals.finance_files_found.connect(self._choose_discovered_finance)
+        self.finance_scan = None
         self.workflow_runtime_signals.finished.connect(self._workflow_runtime_finished)
         self.workflow_runtime_signals.notification.connect(self._workflow_runtime_notification)
         self.workflow_runtime_signals.invoice_progress.connect(self._update_invoice_progress)
+        self.workflow_runtime_signals.finance_email_result.connect(self._finance_email_handoff)
+        self.workflow_runtime_signals.scheduled_finance_contact.connect(self._receive_scheduled_finance_contact)
+        self.workflow_runtime_signals.bank_check_success.connect(lambda: self._offer_finance_shortcut("bank"))
         self.workflow_runtime_signals.local_result.connect(self._show_local_workflow_result)
         self.workflow_runtime_signals.column_mapping.connect(self._ask_order_column)
         self.invoice_progress_dialog = None
@@ -4226,6 +4227,10 @@ class Dog(QWidget):
         self.csv_timer = QTimer(self)
         self.csv_timer.timeout.connect(self._offer_new_csv)
         self.csv_timer.start(3000)
+        self.finance_review_timer = QTimer(self)
+        self.finance_review_timer.timeout.connect(self._poll_finance_schedule)
+        self.finance_review_timer.start(30000)
+        self.finance_review_worker = None
 
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -4233,6 +4238,7 @@ class Dog(QWidget):
             self.tray = QSystemTrayIcon(icon, self)
             self.tray.setToolTip("DAN")
             tm = style_menu(QMenu())
+            tm.addAction("Operations dashboard", self.open_dashboard)
             tm.addAction("💬 Chat", self.open_chat)
             tm.addAction("🤖 Agent Studio", self.open_agent_manager)
             tm.addAction("🧠 Coding assistant", self.open_coding_assistant)
@@ -4272,6 +4278,8 @@ class Dog(QWidget):
     def reveal(self, secs=0.0):
         """Bring the avatar up and keep it visible for at least `secs` more seconds."""
         self.hide_at = max(self.hide_at, time.time() + secs)
+        if QApplication.activeModalWidget() is not None:
+            return
         if not self.isVisible():
             self.show()
         self.raise_()
@@ -4292,6 +4300,11 @@ class Dog(QWidget):
 
         self._command_event("workflow result", execution.get("workflow", "Workflow"),
                             run_id=execution.get("id"), status=execution.get("status"))
+        handoff = execution.get("finance_handoff")
+        if handoff is not None and execution.get("status") == "success":
+            self.finance_customer_contact = handoff.get("contact")
+            if not execution.get("history_warning"):
+                QTimer.singleShot(0, lambda: self._offer_finance_shortcut("review"))
         workflow_id = execution.get("workflow_id")
         if workflow_id in {INVOICE_WORKFLOW_ID, ORDER_WORKFLOW_ID}:
             dialog, self.invoice_progress_dialog = self.invoice_progress_dialog, None
@@ -4607,6 +4620,52 @@ class Dog(QWidget):
             if job:
                 self._review_operations(job)
                 return
+            if text.strip().rstrip(".!?").casefold() in {"open dashboard", "show dashboard", "operations dashboard"}:
+                self.open_dashboard()
+                return
+            if self._finance_background_command(text):
+                return
+            if text.strip().rstrip(".!?").casefold() == "open finance workspace":
+                folder = getattr(self, "finance_workspace", None)
+                if folder is None or not folder.is_dir():
+                    self.on_reply("Create a finance workspace from a financial review first.", "idle")
+                elif QMessageBox.question(self, "Open finance workspace?", f"Open {folder} in File Explorer?",
+                                          QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+                    try:
+                        os.startfile(str(folder), "explore")
+                        self._command_event("opened workspace", str(folder))
+                    except OSError as error:
+                        self.on_reply(str(error), "sad")
+                return
+            if text.strip().rstrip(".!?").casefold() == "copy payment reminder":
+                reminder = getattr(self, "latest_payment_reminder", "")
+                if reminder:
+                    QApplication.clipboard().setText(reminder)
+                self.on_reply("Payment reminder copied for pasting into email." if reminder else
+                              "Run a financial analysis with an overdue invoice first.", "idle")
+                return
+            from dan_agent_memory import finance_intent
+            intent, feedback = finance_intent(_HOME, text)
+            if feedback:
+                self.on_reply(feedback, "idle")
+                return
+            if text.strip().rstrip(".!?").casefold() in {"find invoice email", "find invoice e mail", "find invoice mail"}:
+                self._find_finance_email()
+                return
+            if intent:
+                self._command_event("finance intent", intent, request_id=request_id)
+                if intent == "review":
+                    self._review_financial_position()
+                else:
+                    self._review_bank_export()
+                return
+
+            if re.fullmatch(r"(?:analy[sz]e|review|check) (?:my |the )?(?:business finances|financial position)[.!?]?", text.strip(), re.I):
+                self._review_financial_position()
+                return
+            if re.fullmatch(r"(?:analy[sz]e|review|check) (?:my |the )?cash (?:ledger|flow)[.!?]?", text.strip(), re.I):
+                self._review_invoice_objective(cash_ledger=True)
+                return
             if matches_order_request(text):
                 self._review_order_objective()
                 return
@@ -4699,7 +4758,311 @@ class Dog(QWidget):
             return
         self.on_reply("Order analysis declined. The files were not read or changed.", "idle")
 
-    def _review_invoice_objective(self, path=None, *, operations=False):
+    def _poll_finance_schedule(self):
+        from datetime import datetime
+        from operations.dan_cash import scheduled_review
+
+        if self.invoice_progress_dialog is not None or (self.finance_review_worker and self.finance_review_worker.is_alive()):
+            return
+        def review():
+            try:
+                execution = scheduled_review(_HOME, datetime.now(), self.workflow_runtime_signals.local_result.emit,
+                                             cancel_event=cancel)
+                if execution and execution.get("status") == "success":
+                    handoff = execution.get("finance_handoff", {})
+                    self.workflow_runtime_signals.scheduled_finance_contact.emit(handoff.get("contact"))
+            except (ValueError, OSError, RuntimeError) as error:
+                self.workflow_runtime_signals.notification.emit(f"Scheduled finance review failed: {error}")
+        cancel = self.finance_cancel = threading.Event()
+        self.finance_review_worker = threading.Thread(target=review, daemon=True)
+        self.finance_review_worker.start()
+
+    def _finance_background_command(self, text):
+        from dan_agent_memory import setting
+        from dan_operations import saved_inputs
+
+        command = text.strip().casefold().rstrip(".!?")
+        if command == "disable financial reviews":
+            setting(_HOME, "finance_schedule", "time", delete=True)
+            self.on_reply("Background financial reviews disabled.", "idle")
+            return True
+        time_match = re.fullmatch(r"schedule financial reviews at ((?:[01]\d|2[0-3]):[0-5]\d)", command)
+        if time_match:
+            files = saved_inputs(_HOME, "finance")
+            if not files:
+                self.on_reply("Complete a financial review first to select the files.", "idle")
+                return True
+            hour = time_match[1]
+            if QMessageBox.question(self, "Approve daily financial reviews",
+                    f"Read these files locally each day while DAN is running?\n" + "\n".join(files) + f"\nTime: {hour}",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+                setting(_HOME, "finance_schedule", "paths", value=json.dumps(files))
+                setting(_HOME, "finance_schedule", "time", value=hour)
+                self.on_reply(f"Daily financial reviews enabled at {hour} local time.", "idle")
+            return True
+        actions = {"check disk space with powershell": "Run Get-PSDrive for local filesystem capacity?",
+                   "self test finance": "Create temporary synthetic files on your Desktop and run the local finance checks?"}
+        if command not in actions:
+            return False
+        if QMessageBox.question(self, "Approve local diagnostic", actions[command],
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return True
+        from PySide6.QtCore import QStandardPaths
+        desktop = QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)
+        def execute():
+            try:
+                if command == "self test finance":
+                    from operations.dan_cash import desktop_finance_self_test
+                    message = desktop_finance_self_test(desktop)
+                else:
+                    result = subprocess.run(
+                        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                         "Get-PSDrive -PSProvider FileSystem | Select-Object Name,Used,Free | Out-String"],
+                        capture_output=True, text=True, timeout=10, check=True, creationflags=0x08000000)
+                    message = result.stdout.strip() or "No filesystem drives reported."
+                self._command_event("diagnostic complete", command)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                message = f"Diagnostic failed: {error}"
+                self._command_event("diagnostic failed", command)
+            self.workflow_runtime_signals.local_result.emit(message)
+        threading.Thread(target=execute, daemon=True).start()
+        return True
+
+    def _offer_finance_shortcut(self, intent):
+        from dan_agent_memory import finance_intent, suggest_finance_phrase
+
+        phrase = suggest_finance_phrase(_HOME, intent)
+        if not phrase:
+            return
+        action = {"review": "review finances", "bank": "compare bank export"}[intent]
+        if QMessageBox.question(self.dashboard or self, "Save a finance shortcut?",
+                f'You have used this action several times. Save "{phrase}" for "{action}"?',
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            _, feedback = finance_intent(_HOME, f'Teach DAN "{phrase}" to {action}')
+            if feedback:
+                self.on_reply(feedback, "idle")
+
+    def _receive_scheduled_finance_contact(self, contact):
+        self.finance_customer_contact = contact
+
+    def _finance_email_handoff(self, text):
+        if self.latest_finance_review:
+            base = self.latest_finance_review.split("\n\nEmail follow-up evidence\n", 1)[0]
+            self.latest_finance_review = base + "\n\nEmail follow-up evidence\n" + text
+            if self.dashboard is not None:
+                self.dashboard.alert.setPlainText(self.latest_finance_review)
+
+    def _find_finance_email(self):
+        import dan_gmail
+
+        owner = self.dashboard or self
+        contact = getattr(self, "finance_customer_contact", None) or {}
+        address, ok = QInputDialog.getText(owner, "Find invoice email", "Confirm the customer email",
+                                           text=contact.get("email", ""))
+        if not ok or not address.strip():
+            return
+        invoice, ok = QInputDialog.getText(owner, "Find invoice email", "Confirm the invoice reference",
+                                           text=contact.get("invoice_id", ""))
+        if not ok or not invoice.strip():
+            return
+        if QMessageBox.question(owner, "Approve Gmail search?",
+                f"Search Gmail for {address} and invoice {invoice}? DAN may read message bodies from matching participants locally to confirm the reference. No mail will be sent.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            self._command_event("invoice email lookup declined", "Gmail")
+            return
+        self._command_event("invoice email lookup approved", "Gmail")
+        def search():
+            try:
+                threads = dan_gmail.find_invoice_threads(address.strip(), invoice.strip(), include_body=True)
+                result = "\n".join(f"{subject} | {day}\nhttps://mail.google.com/mail/u/0/#all/{key}"
+                                   for key, subject, day in threads)
+                text = ("Matching Gmail conversations for your review:\n" + result if result else
+                        "No exact customer and invoice matches were found in the Gmail results.")
+                self._command_event("invoice email lookup completed", "Gmail")
+                self.workflow_runtime_signals.finance_email_result.emit(text)
+            except RuntimeError as error:
+                text = str(error)
+                self._command_event("invoice email lookup failed", "Gmail")
+            except Exception:
+                text = "Gmail lookup failed. Check the address, invoice reference, and Gmail connection."
+                self._command_event("invoice email lookup failed", "Gmail")
+            self.workflow_runtime_signals.local_result.emit(text)
+        threading.Thread(target=search, daemon=True).start()
+
+    def _review_bank_export(self):
+        from datetime import date
+        from operations.dan_cash import reconcile_bank_export
+
+        owner = self.dashboard or self
+        ledger, _ = QFileDialog.getOpenFileName(owner, "Choose cash ledger", "", "Ledger (*.csv *.xlsx)")
+        if not ledger:
+            return
+        bank, _ = QFileDialog.getOpenFileName(owner, "Choose bank export", "", "CSV (*.csv)")
+        if not bank:
+            return
+        period, ok = QInputDialog.getText(owner, "Statement period", "Start and end dates (YYYY-MM-DD YYYY-MM-DD)")
+        if not ok:
+            return
+        try:
+            start, end = map(date.fromisoformat, period.split())
+        except ValueError:
+            self.on_reply("Enter two dates in YYYY-MM-DD format.", "idle")
+            return
+        if QMessageBox.question(owner, "Approve read-only bank check?",
+                f"Compare {ledger}\nwith {bank}\nfor {start} through {end}?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            self._command_event("bank check declined", "Bank export")
+            return
+        self._command_event("bank check approved", "Bank export")
+        def check():
+            try:
+                report = reconcile_bank_export(ledger, bank, start=start, end=end)
+                self._command_event("bank check completed", "Bank export")
+                self.workflow_runtime_signals.bank_check_success.emit()
+            except (ValueError, OSError, RuntimeError) as error:
+                report = f"Bank check failed: {error}"
+                self._command_event("bank check failed", "Bank export")
+            self.workflow_runtime_signals.local_result.emit(report)
+        threading.Thread(target=check, daemon=True).start()
+
+    def _review_financial_position(self, candidates=None):
+        from operations.dan_cash import financial_plan
+        from dan_operations import saved_inputs, remember_inputs
+
+        if self.invoice_progress_dialog is not None:
+            self.on_reply("An analysis is already running.", "idle")
+            return
+        owner = self.chat if self.chat is not None and self.chat.isVisible() else self
+        saved = saved_inputs(_HOME, "finance") or ["", ""]
+        if candidates is None and not any(saved):
+            root = Path(Path.home().anchor)
+            if self.finance_scan is not None:
+                self.on_reply("A financial file search is already running.", "idle")
+                return
+            if QMessageBox.question(owner, "Search for financial files?",
+                    f"Quickly check Downloads, Documents and Desktop, then look across {root} if needed? "
+                    "DAN will show candidates before opening any file.",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+                from operations.dan_discovery import suggest_files
+                cancel = threading.Event()
+                progress = QProgressDialog("Looking for ledger and invoice filenames…", "Cancel", 0, 0, owner)
+                progress.canceled.connect(cancel.set)
+                self.finance_scan = progress
+                progress.show()
+                signal = self.workflow_runtime_signals.finance_files_found
+                def scan():
+                    try:
+                        from time import monotonic
+                        deadline = monotonic() + 2
+                        options = {"ledger": [], "invoices": []}
+                        for folder in (Path.home() / "Downloads", Path.home() / "Documents", Path.home() / "Desktop"):
+                            if cancel.is_set() or monotonic() >= deadline:
+                                break
+                            found = suggest_files(folder, cancel.is_set, max_depth=3,
+                                                  seconds=max(0, deadline - monotonic()))
+                            for kind in options:
+                                options[kind].extend(found[kind])
+                        if not all(options.values()) and not cancel.is_set():
+                            found = suggest_files(root, cancel.is_set, seconds=2)
+                            for kind in options:
+                                options[kind] = list(dict.fromkeys(options[kind] + found[kind]))[:12]
+                    except OSError:
+                        options = {}
+                    signal.emit(None if cancel.is_set() else options)
+                threading.Thread(target=scan, daemon=True).start()
+                return
+
+        def choose(kind, title, default, file_filter):
+            paths = [str(path) for path in (candidates or {}).get(kind, ())]
+            if paths:
+                browse = "Browse for another file"
+                selected, ok = QInputDialog.getItem(owner, title, "Suggested files", paths + [browse], 0, False)
+                if not ok:
+                    return ""
+                if selected != browse:
+                    return selected
+            return QFileDialog.getOpenFileName(owner, title, default, file_filter)[0]
+
+        ledger = choose("ledger", "Choose cash ledger", saved[0], "Cash ledger (*.csv *.xlsx)")
+        invoices = choose("invoices", "Choose invoices", saved[1], "Invoices (*.csv *.xlsx)") if ledger else ""
+        if not invoices:
+            self.on_reply("Financial review cancelled.", "idle")
+            return
+        self.finance_customer_contact = None
+        plan = financial_plan(ledger, invoices)
+        box = QMessageBox(owner)
+        box.setWindowTitle("Review financial analysis")
+        box.setTextFormat(Qt.PlainText)
+        box.setText(f"Read these files locally?\n{ledger}\n{invoices}\n\n"
+                    "DAN will sort ledger entries in memory, check cash risks and overdue invoices, "
+                    "and show a reminder draft for you to review.")
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Cancel)
+        approved = box.exec() == QMessageBox.Yes
+        run_id = dan_workflows.record_run_review(_HOME, plan["id"], "invoice", approved)
+        if approved:
+            remember_inputs(_HOME, "finance", [ledger, invoices])
+            self._offer_finance_workspace(owner)
+            self._start_invoice_workflow(plan, owner, run_id)
+        else:
+            self.on_reply("Financial review declined.", "idle")
+
+    def _open_website(self):
+        from urllib.parse import urlsplit
+
+        text, ok = QInputDialog.getText(self.dashboard, "Open a website", "HTTPS address")
+        if not ok:
+            return
+        url = text.strip()
+        try:
+            parsed = urlsplit(url)
+            allowed = (parsed.scheme == "https" and parsed.hostname and not parsed.username and
+                       not parsed.password and not any(ch.isspace() or ch == "\\" for ch in url))
+        except ValueError:
+            allowed = False
+        if not allowed:
+            self.on_reply("Enter a valid HTTPS website address without credentials.", "idle")
+            return
+        if QMessageBox.question(self.dashboard, "Open website?", f"Open {url} in your browser?",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        if webbrowser.open(url):
+            self._command_event("opened finance source", parsed.hostname)
+            self.on_reply("The website is open. "
+                          "For a mouse action, ask DAN to click at a screen position and review its approval.", "idle")
+        else:
+            self.on_reply("Windows couldn't open the website.", "sad")
+
+    def _choose_discovered_finance(self, candidates):
+        dialog, self.finance_scan = self.finance_scan, None
+        if dialog is not None:
+            dialog.reset()
+            dialog.deleteLater()
+        if candidates is not None:
+            self._review_financial_position(candidates)
+        else:
+            self.on_reply("File search cancelled.", "idle")
+
+    def _offer_finance_workspace(self, owner):
+        from PySide6.QtCore import QStandardPaths
+        desktop = Path(QStandardPaths.writableLocation(QStandardPaths.DesktopLocation))
+        if not desktop.is_absolute() or not desktop.is_dir():
+            return
+        name, ok = QInputDialog.getText(owner, "Optional Desktop workspace", "Business name (Cancel to skip):")
+        name = name.strip()
+        if not ok or not name or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,59}", name):
+            return
+        folder = desktop / f"{name.rstrip()} - DAN Finance"
+        if QMessageBox.question(owner, "Create business workspace?", f"Create this folder?\n{folder}",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            try:
+                folder.mkdir(exist_ok=True)
+                self._command_event("created workspace", str(folder))
+                self.finance_workspace = folder
+            except OSError as error:
+                self.on_reply(f"Couldn't create the workspace: {error}", "sad")
+
+    def _review_invoice_objective(self, path=None, *, operations=False, cash_ledger=False):
         from dan_objectives import invoice_plan
 
         if self.invoice_progress_dialog is not None:
@@ -4708,8 +5071,8 @@ class Dog(QWidget):
         owner = self.chat if self.chat is not None and self.chat.isVisible() else self
         if path is None or Path(path).is_dir():
             path, _ = QFileDialog.getOpenFileName(
-                owner, "Choose an invoice spreadsheet", str(path or Path.home() / "Downloads"),
-                "Invoice files (*.csv *.xlsx)")
+                owner, "Choose a cash ledger CSV" if cash_ledger else "Choose an invoice spreadsheet", str(path or Path.home() / "Downloads"),
+                "Invoice files (*.csv *.xlsx *.pdf)" if not cash_ledger else "Cash ledger (*.csv *.xlsx)")
         elif not Path(path).is_file():
             self.on_reply(f"Invoice file not found: {path}", "idle")
             return
@@ -4723,12 +5086,22 @@ class Dog(QWidget):
                 "2. Total invoices, pending balances and overdue amounts for one currency.\n"
                 "3. Report the result in chat and record the workflow run.\n\n"
                 "The source file stays unchanged. No data is sent to a model.")
+            if Path(path).suffix.lower() == ".pdf":
+                review.setText(f"Extract the labelled invoice total locally?\n\n{path}\n\n"
+                               "A scanned page may use local OCR. Compare the result with the original. "
+                               "This review will not infer payment status.")
+            if cash_ledger:
+                review.setWindowTitle("Review cash ledger")
+                review.setText(f"Read {path} locally and calculate actual cash and projected balances?")
             review.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
             review.button(QMessageBox.Yes).setText("Run invoice summary")
             review.setDefaultButton(QMessageBox.Cancel)
             review.setEscapeButton(QMessageBox.Cancel)
             review.setWindowModality(Qt.WindowModal)
             workflow = invoice_plan(path)
+            if cash_ledger:
+                workflow["name"] = "Cash ledger analysis"
+                workflow["nodes"][1].update(type="cash_ledger", label="Reconcile cash ledger")
             approved = review.exec() == QMessageBox.Yes
             try:
                 run_id = dan_workflows.record_run_review(_HOME, workflow["id"], "invoice", approved)
@@ -4758,6 +5131,8 @@ class Dog(QWidget):
         dialog.show()
         try:
             options = {}
+            if any(node["type"] == "financial_report" for node in workflow["nodes"]):
+                options["notify_override"] = self.workflow_runtime_signals.local_result.emit
             if workflow["id"] == ORDER_WORKFLOW_ID:
                 options["notify_override"] = self.workflow_runtime_signals.local_result.emit
                 options["column_resolver"] = lambda label, key, choices: self._resolve_order_column(
@@ -4810,10 +5185,26 @@ class Dog(QWidget):
             dialog.setValue(update["completed"])
 
     def _show_local_workflow_result(self, text):
+        if text.startswith("Cash position\n"):
+            self.latest_finance_review = text
+            if "Negative end-of-day cash" in text and QApplication.activeModalWidget() is None:
+                self.open_dashboard(raise_window=False)
+            elif self.dashboard is not None:
+                self.dashboard.alert.setPlainText(text)
+            draft = re.search(r"Unsent reminder draft: (.+?)(?:\n|$)", text)
+            self.latest_payment_reminder = draft[1].strip() if draft else ""
+            if draft:
+                text += '\n\nSuggested next move: say "Find invoice email" to review matching Gmail conversations, or "Copy payment reminder" to take the draft to email.'
         if self.active_order_workflow is not None and text.strip():
             self.order_report_capture.append(text.strip())
         self.last_learning_prompt = ""
         self.chat_log.append(("jarvis", text))
+        if text.startswith("Cash position\n") and self.dashboard is not None and self.dashboard.isVisible():
+            if self.chat is not None and self.chat.isVisible():
+                self.chat.add("jarvis", text)
+                self.chat.set_thinking(False)
+            self.set_state("idle")
+            return
         if self.chat is None or not self.chat.isVisible():
             self.open_chat()
         else:
@@ -5048,13 +5439,10 @@ class Dog(QWidget):
         win.move(max(0, g.left() - win.width() - 10), max(0, g.bottom() - win.height()))
 
     def open_chat(self):
-        if self.chat is None:
-            self.chat = ChatWindow(self)
-        if not self.chat.isVisible():
-            self.chat.refresh(self.chat_log)
-            if not self.chat.saved_pos:
-                self._place_beside(self.chat)
-        self.chat.show(); self.chat.raise_(); self.chat.activateWindow(); self.chat.inp.setFocus()
+        self.open_dashboard()
+        self.dashboard.select_chat()
+        self.chat.refresh(self.chat_log)
+        self.chat.inp.setFocus()
         return self.chat
 
     def open_project_builder(self, request="", kind="website", auto_generate=False):
@@ -5196,6 +5584,73 @@ class Dog(QWidget):
         editor._run()
         return True
 
+    def _confirm_workflow_stop(self):
+        if QMessageBox.question(self.dashboard, "Stop workflow execution?",
+                "Cancel active workflows and pause new workflow runs for this session?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.finance_review_timer.stop()
+        if getattr(self, "finance_cancel", None):
+            self.finance_cancel.set()
+        self.workflow_runner.stop()
+        self._command_event("emergency stop", "workflow execution paused")
+        self.on_reply("Workflow execution paused. Restart DAN to resume.", "idle")
+
+    def _export_financial_report(self):
+        report = self.latest_finance_review
+        if not report:
+            self.on_reply("Run a financial review first to export a report.", "idle")
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self.dashboard or self, "Export financial report", "DAN financial review.txt", "Text (*.txt)")
+        if not filename:
+            return
+        path = Path(filename)
+        if not path.suffix:
+            path = path.with_suffix(".txt")
+        try:
+            with path.open("x", encoding="utf-8") as output:
+                output.write(report.rstrip() + "\n")
+        except FileExistsError:
+            self.on_reply("That file already exists. Choose a new filename to export the report.", "idle")
+            return
+        except OSError as error:
+            self.on_reply(f"Financial report export failed: {error}", "sad")
+            return
+        self._command_event("financial report exported", "Local text export")
+        QMessageBox.information(self.dashboard or self, "Report exported", str(path))
+
+    def open_dashboard(self, *, raise_window=True):
+        if self.dashboard is None:
+            from modules.dan_dashboard import Dashboard
+
+            def launch(name):
+                actions = {"Workflows": self.open_workflow_builder, "Review finances": self._review_financial_position,
+                           "Compare bank export": self._review_bank_export, "Export financial report": self._export_financial_report, "Find invoice email": self._find_finance_email, "Open website": self._open_website, "Agent Studio": self.open_agent_manager, "Email Intelligence": self.open_email_intelligence,
+                           "Coding assistant": self.open_coding_assistant, "Project Builder": self.open_project_builder,
+                           "Sign in with Google": self.setup_gmail, "API keys": self.set_api_key, "Local AI": self.setup_local_ai,
+                           "Screenshot": self.do_screenshot, "Convert documents": self.pick_files,
+                           "Listen now": self.start_voice, "Calibrate microphone": self.calibrate_voice,
+                           "Toggle wake word": lambda: self.voice.set_wake(not self.voice.wake_active),
+                           "Toggle idle hiding": lambda: self.set_auto_hide(not self.auto_hide),
+                           "Stop workflows": self._confirm_workflow_stop,
+                           "Toggle learning": lambda: self.set_learning_capture(not self.learning_enabled()),
+                           "Review learning": self.review_learning_examples,
+                           "Install package": self.install_approved_package}
+                actions[name]()
+            self.dashboard = Dashboard(self.workflow_runner.active_tasks,
+                                       lambda: dan_workflows.execution_history(_HOME, limit=20), launch)
+            self.chat = ChatWindow(self)
+            self.dashboard.attach_chat(self.chat)
+        if not raise_window:
+            self.dashboard.select_activity()
+        self.dashboard.alert.setPlainText(self.latest_finance_review)
+        self.dashboard.setAttribute(Qt.WA_ShowWithoutActivating, not raise_window)
+        self.dashboard.show()
+        if raise_window:
+            self.dashboard.raise_()
+            self.dashboard.activateWindow()
+
     def open_workflow_builder(self, request=""):
         if request and self._recall_workflow(request):
             return
@@ -5273,15 +5728,27 @@ class Dog(QWidget):
             QTimer.singleShot(int(delay * 1000), self.start_voice)
 
     def setup_gmail(self):
-        QMessageBox.information(
-            self, "Set up Gmail",
-            "In Google Cloud Console, enable the Gmail API and create an OAuth client ID for a Desktop app. "
-            "Download its client JSON, then select that file here. DAN requests Gmail read-only access and "
-            "permission to send mail. Google may show an unverified-app warning for a personal test app.")
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select Google OAuth desktop client JSON", _HOME, "Google OAuth client (*.json)")
-        if not path:
+        owner = self.dashboard or self
+        path = None
+        try:
+            direct = dan_gmail.can_sign_in_directly()
+        except (OSError, ValueError, RuntimeError) as error:
+            self.on_reply(str(error), "sad")
             return
+        if direct:
+            if QMessageBox.question(owner, "Sign in with Google",
+                    "Open Google in your browser to choose an account and review Gmail access?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+        else:
+            QMessageBox.information(owner, "Set up Google sign-in",
+                "This installation has no registered Google Desktop OAuth client. "
+                "Use a client preconfigured by your DAN administrator, or select a Desktop OAuth JSON once. "
+                "After setup, reconnect directly with your Google account.")
+            path, _ = QFileDialog.getOpenFileName(
+                owner, "Select Google Desktop OAuth client", _HOME, "Google OAuth client (*.json)")
+            if not path:
+                return
         self.on_reply("Starting Google's sign-in and permission review in your browser.", "think",
                       "Please approve the requested Gmail access in your browser.")
 
@@ -5411,8 +5878,8 @@ class Dog(QWidget):
         """mode 'snip' = drag over the question; 'full' = whole screen. The image goes with your next question."""
         self._cap_mode, self._cap_auto = mode, auto
         self.hide()
-        if self.chat is not None:
-            self.chat.hide()
+        if self.dashboard is not None:
+            self.dashboard.hide()
         QTimer.singleShot(320, self._do_capture)
 
     def _do_capture(self):
@@ -5529,42 +5996,10 @@ class Dog(QWidget):
             self.open_chat()
 
     def contextMenuEvent(self, e):
-        m = style_menu(QMenu(self))
-        m.addAction("💬 Open chat", self.open_chat)
-        m.addAction("🤖 Manage AI agents", self.open_agent_manager)
-        m.addAction("✉️ Email Intelligence", self.open_email_intelligence)
-        m.addAction("🎤 Listen now", self.start_voice)
-        m.addAction("🎚 Calibrate microphone", self.calibrate_voice)
-        m.addAction("📦 Install approved Python package", self.install_approved_package)
-        wk = m.addAction("👂 Wake word: Hey DAN"); wk.setCheckable(True); wk.setChecked(self.voice.wake_active)
-        wk.triggered.connect(lambda c=False: self.voice.set_wake(bool(c)))
-        ah = m.addAction("🙈 Hide when idle"); ah.setCheckable(True); ah.setChecked(self.auto_hide)
-        ah.triggered.connect(lambda c=False: self.set_auto_hide(bool(c)))
-        m.addAction("⌨️ Type a command", self.type_command)
-        m.addAction("💻 Build a program or website", lambda: self.open_project_builder())
-        m.addAction("🧠 Edit a code file", self.open_coding_assistant)
-        m.addAction("🔀 Create a workflow", self.open_workflow_builder)
-        m.addSeparator()
-        m.addAction("✂️ Snip screen & ask a doubt", lambda: self.begin_capture("snip"))
-        m.addAction("🖥 Share full screen & ask", lambda: self.begin_capture("full"))
-        cm = style_menu(m.addMenu("❌ Close a window"))
-        cm.aboutToShow.connect(lambda cm=cm: self._fill_close_menu(cm))
-        m.addSeparator()
-        m.addAction("📸 Screenshot", self.do_screenshot)
-        m.addAction("📄 Convert PDF/Word → .md", self.pick_files)
-        mute = m.addAction("Mute DAN's voice"); mute.setCheckable(True); mute.setChecked(MUTED["v"])
-        mute.triggered.connect(lambda c=False: (MUTED.update(v=bool(c)), update_conf(muted=bool(c))))
-        m.addAction("✉️ Set up Gmail", self.setup_gmail)
-        m.addAction("🔑 Set API keys (OpenRouter / Gemini / Tavily)", self.set_api_key)
-        m.addAction("🦙 Set up local AI (Ollama)", self.setup_local_ai)
-        learning_action = m.addAction("📚 Opt in to learning examples")
-        learning_action.setCheckable(True)
-        learning_action.setChecked(self.learning_enabled())
-        learning_action.toggled.connect(self.set_learning_capture)
-        m.addAction("🗂 Review / export learning examples", self.review_learning_examples)
-        m.addSeparator()
-        m.addAction("⏻ Quit", QApplication.quit)
-        m.exec(e.globalPos())
+        menu = style_menu(QMenu(self))
+        menu.addAction("Chat", self.open_chat)
+        menu.addAction("Quit", self._confirm_quit)
+        menu.exec(e.globalPos())
 
     def _fill_close_menu(self, cm):
         """Lists the app windows that are open right now; click one to close it."""

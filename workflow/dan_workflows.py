@@ -21,7 +21,7 @@ MAX_HISTORY = 500
 MAX_TEXT = 1000
 NODE_TYPES = {
     "manual_trigger", "schedule_trigger", "file_trigger", "open_url", "create_folder",
-    "wait", "notify", "set_data", "if", "http_request", "ai_agent", "invoice_summary", "order_shortages",
+    "wait", "notify", "set_data", "if", "http_request", "ai_agent", "invoice_summary", "order_shortages", "cash_ledger", "prepare_cash_ledger", "financial_report", "finance_specialist",
     "order_specialist",
 }
 TRIGGER_TYPES = {"manual_trigger", "schedule_trigger", "file_trigger"}
@@ -144,11 +144,19 @@ def _validate_config(kind, config):
                 raise ValueError(f"Choose an absolute CSV or XLSX path for {key}.")
             checked[key] = path
         return checked
-    if kind == "invoice_summary":
+    if kind == "finance_specialist":
+        return {}
+    if kind in {"invoice_summary", "cash_ledger", "prepare_cash_ledger", "financial_report"}:
         path = config.get("path")
+        suffixes = (".csv", ".xlsx", ".pdf") if kind == "invoice_summary" else (".csv", ".xlsx")
         if (not isinstance(path, str) or not os.path.isabs(path) or "\0" in path
-                or not path.lower().endswith((".csv", ".xlsx")) or len(path) > 1000):
-            raise ValueError("Choose an absolute path to a CSV or XLSX file.")
+                or not path.lower().endswith(suffixes) or len(path) > 1000):
+            raise ValueError("Choose an absolute path to a supported input file.")
+        if kind == "financial_report":
+            ledger_name = config.get("ledger_name", "Cash ledger")
+            if not isinstance(ledger_name, str) or len(ledger_name) > 255 or not ledger_name.isprintable():
+                raise ValueError("Invalid ledger source label.")
+            return {"path": path, "ledger_name": ledger_name}
         return {"path": path}
     if kind == "schedule_trigger":
         schedule_type = config.get("schedule_type", "interval")
@@ -504,6 +512,22 @@ def generate_simple_workflow(request):
     request = request.strip()
     if not request or len(request) > 4000:
         raise ValueError("Describe a workflow in up to 4,000 characters.")
+    timer = re.fullmatch(
+        r"(?:(?:my task is )?(?:to )?create (?:a )?(?:manual )?(?:workflow|or a flow)"
+        r"(?: (?:called|named) ([\w -]+?))?[.,:]\s*)?"
+        r"wait (\d+) (seconds?|minutes?)[, ]+(?:then )?notify me (?:that |when )?(.+?)[.!]?",
+        request, re.I)
+    if timer:
+        name, count, unit, message = timer.groups()
+        trigger = node_default("manual_trigger", "trigger")
+        wait = node_default("wait", "wait")
+        wait["config"] = {"seconds": int(count) * (60 if unit.lower().startswith("minute") else 1)}
+        notify = node_default("notify", "notify")
+        notify["config"] = {"message": message}
+        return validate_workflow({"id": uuid.uuid4().hex, "name": (name or "Reminder").strip(),
+                                  "enabled": False, "nodes": [trigger, wait, notify],
+                                  "edges": [{"from": "trigger", "to": "wait", "port": "main"},
+                                            {"from": "wait", "to": "notify", "port": "main"}]})
     from dan_ai import ai_complete, llm_cfg
 
     config = llm_cfg()
@@ -619,6 +643,18 @@ def _execute_node(node, desktop_dir, trigger_data, outputs, notify, home=None, c
 
         return analyze_orders(cfg["orders"], cfg["inventory"], check_cancelled or (lambda: None),
                               column_resolver), "main"
+    if kind == "finance_specialist":
+        from operations.dan_cash import finance_specialist
+        return finance_specialist(outputs["report"]), "main"
+    if kind in {"prepare_cash_ledger", "financial_report"}:
+        from operations.dan_cash import prepare_ledger, financial_report
+        confirm = check_cancelled or (lambda: None)
+        if kind == "prepare_cash_ledger":
+            return {"rows": prepare_ledger(cfg["path"], confirm)}, "main"
+        return financial_report(cfg["path"], outputs["prepare"]["rows"], confirm, ledger_name=cfg["ledger_name"]), "main"
+    if kind == "cash_ledger":
+        from operations.dan_cash import cash_report
+        return cash_report(cfg["path"], check_cancelled or (lambda: None)), "main"
     if kind == "invoice_summary":
         from dan_objectives import summarize_invoices
 
@@ -781,6 +817,10 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
     trigger = next(node for node in workflow["nodes"] if node["type"] in TRIGGER_TYPES)
     # Explicit scopes narrow the normal workflow capabilities for the current run.
     permitted = NODE_TYPES - TRIGGER_TYPES if allowed_tools is None else frozenset(allowed_tools)
+    if any(node["type"] in {"prepare_cash_ledger", "financial_report"} for node in nodes.values()):
+        permitted = permitted & {"prepare_cash_ledger", "financial_report", "finance_specialist", "notify"}
+    if any(node["type"] == "cash_ledger" for node in nodes.values()):
+        permitted = permitted & {"cash_ledger", "prepare_cash_ledger", "financial_report", "finance_specialist", "notify"}
     if any(node["type"] == "invoice_summary" for node in nodes.values()):
         permitted = permitted & {"invoice_summary", "notify"}
     if any(node["type"] == "order_shortages" for node in nodes.values()):
@@ -832,7 +872,7 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
             kind = node["type"]
             if kind not in TRIGGER_TYPES and kind not in permitted:
                 raise PermissionError(f"This run is not permitted to use the {kind} tool.")
-            if kind == "invoice_summary" and trigger["type"] != "manual_trigger":
+            if kind in {"invoice_summary", "cash_ledger", "prepare_cash_ledger", "financial_report", "finance_specialist"} and trigger["type"] != "manual_trigger":
                 raise PermissionError("Invoice analysis requires a reviewed manual run.")
             if kind == "order_shortages" and trigger["type"] != "manual_trigger":
                 raise PermissionError("Order analysis requires a reviewed manual run.")
@@ -884,6 +924,8 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
             execution["history_warning"] = "Workflow history or audit data could not be saved."
     if failure:
         raise WorkflowRunFailed(execution)
+    if execution["status"] == "success" and any(n["type"] == "financial_report" for n in nodes.values()):
+        execution["finance_handoff"] = {"contact": outputs.get("report", {}).get("customer_contact")}
     return execution
 
 
@@ -920,6 +962,8 @@ class WorkflowRunner:
     def run(self, workflow, trigger_data=None, automatic=False, *, cancel_event=None, on_progress=None,
             allowed_tools=None, run_id=None, notify_override=None, column_resolver=None):
         """Start a manual or queued automatic run in a background thread."""
+        if self._stop.is_set():
+            raise RuntimeError("Workflow execution is paused. Restart DAN to resume.")
         checked = validate_workflow(workflow)
         if automatic and allowed_tools is not None:
             raise ValueError("A run-specific tool scope requires a manual run.")
