@@ -329,6 +329,14 @@ def send_message(recipient, subject, body, *, thread_id=None):
     ).execute()
 
 
+def verify_sent_message(message_id):
+    message = _service().users().messages().get(
+        userId="me", id=message_id, format="minimal"
+    ).execute()
+    if message.get("id") != message_id or "SENT" not in message.get("labelIds", []):
+        raise RuntimeError("Gmail did not confirm the message in Sent.")
+
+
 def disconnect_account():
     if os.name == "nt":
         raise RuntimeError("Remove the legacy Gmail OAuth entry from Windows Credential Manager, then reconnect.")
@@ -379,3 +387,51 @@ def find_invoice_threads(address, invoice_id, *, service=None, include_body=Fals
         if found:
             matched[thread] = (thread, subject[:180], headers.get("date", "")[:100])
     return list(matched.values())
+
+def find_quote_request(subject):
+    """Find a single inbox message with the exact spoken subject."""
+    subject = subject.strip()
+    safe_subject = subject.replace('"', " ").replace("\\", " ")
+    service = _service()
+    messages = service.users().messages()
+    listing = messages.list(userId="me", q=f'in:inbox subject:"{safe_subject}"', maxResults=20).execute()
+    matches = []
+    for item in listing.get("messages") or []:
+        raw = messages.get(userId="me", id=item["id"], format="full").execute()
+        headers = _headers(raw)
+        if headers.get("subject", "").strip().casefold() == subject.casefold():
+            matches.append({"id": item["id"], "thread_id": raw.get("threadId"),
+                            "subject": headers["subject"], "from": headers.get("from", ""),
+                            "body": _body_from_payload(raw.get("payload") or {})})
+    if len(matches) != 1 or listing.get("nextPageToken"):
+        raise LookupError("No unique exact inbox match.")
+    return matches[0]
+
+def list_quote_requests():
+    """Return recent inbox subjects and senders that match quote-related terms."""
+    service = _service()
+    messages = service.users().messages()
+    listing = messages.list(
+        userId="me", q="in:inbox newer_than:14d {quote quotation RFQ}", maxResults=5
+    ).execute()
+    results = []
+    for item in listing.get("messages") or []:
+        raw = messages.get(userId="me", id=item["id"], format="metadata",
+                           metadataHeaders=["Subject", "From"]).execute()
+        headers = _headers(raw)
+        if headers.get("subject"):
+            results.append((headers["subject"], headers.get("from", "Unknown sender")))
+    return results
+
+def read_recent_subjects():
+    """Read up to five Inbox headers for a user-requested inbox overview."""
+    messages = _service().users().messages()
+    listing = messages.list(userId="me", q="in:inbox", maxResults=5).execute(num_retries=1)
+    results = []
+    for entry in listing.get("messages") or []:
+        raw = messages.get(userId="me", id=entry["id"], format="metadata",
+                           metadataHeaders=["Subject", "From"]).execute(num_retries=1)
+        headers = _headers(raw)
+        results.append((headers.get("subject", "(no subject)")[:180],
+                        headers.get("from", "Unknown sender")[:180]))
+    return results

@@ -197,7 +197,7 @@ def verify_allocation(initial_stock, rows, demand, allocated, shortages, check_c
         raise RuntimeError("Allocation verification failed. DAN withheld the unverified shortage report.")
 
 
-def analyze_orders(orders, inventory, check_cancelled=lambda: None, resolve_column=None):
+def analyze_orders(orders, inventory, check_cancelled=lambda: None, resolve_column=None, *, stock_change=None):
     stock = {}
     corrections = []
     for number, (sku, available) in _read(inventory, ("sku", "available"), "Inventory", check_cancelled,
@@ -207,6 +207,13 @@ def analyze_orders(orders, inventory, check_cancelled=lambda: None, resolve_colu
             raise ValueError(f"Inventory row {number} repeats a SKU. Combine stock into one row per SKU.")
         stock[sku] = _quantity(available, f"Inventory row {number} available stock", 0)
 
+    if stock_change is not None:
+        sku, delta = stock_change
+        if sku not in stock:
+            raise ValueError(f"SKU {sku} is not in the inventory snapshot.")
+        if stock[sku] + delta < 0:
+            raise ValueError("The proposed change would make stock negative.")
+        stock[sku] += delta
     initial_stock = stock.copy()
     demand = allocated = 0
     rows = []

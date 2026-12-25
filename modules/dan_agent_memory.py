@@ -192,3 +192,13 @@ def suggest_finance_phrase(home, intent):
         return phrase if count >= 3 else None
     except (sqlite3.Error, ValueError):
         return None
+
+def customer_note(home, address):
+    """Return internal owner context for this exact sender."""
+    import json
+
+    try:
+        saved = setting(home, "customer_note", address.strip().casefold())
+        return str(json.loads(saved).get("note", "")) if saved else ""
+    except (sqlite3.Error, TypeError, ValueError, AttributeError):
+        return ""
