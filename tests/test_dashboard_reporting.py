@@ -26,3 +26,21 @@ class DashboardReportingTests(unittest.TestCase):
                 dan_ui.Dog._export_financial_report(dog)
             self.assertIn("already exists", dog.on_reply.call_args.args[0])
             self.assertNotIn("Second review", target.read_text())
+
+    def test_quote_activity_distinguishes_sent_from_approved(self):
+        from pathlib import Path
+        import dan_email_intelligence as intelligence
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(intelligence, "_data_dir", return_value=directory):
+                intelligence.audit_event("message-one", "quote", "drafted")
+                intelligence.audit_event("message-one", "quote", "approved")
+                intelligence.audit_event("message-two", "quote", "cancelled")
+                intelligence.audit_event("message-three", "reply", "sent")
+                with (Path(directory) / "audit.jsonl").open("a") as log:
+                    log.write("incomplete record\n")
+                counts = intelligence.quote_activity()
+                self.assertEqual(counts["sent"], 0)
+                self.assertEqual(counts["approved"], 1)
+                intelligence.audit_event("message-one", "quote", "sent")
+                self.assertEqual(intelligence.quote_activity()["sent"], 1)

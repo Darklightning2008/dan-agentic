@@ -2,6 +2,16 @@
 
 Keep an item open until it has verification evidence. Existing code below is a starting point for verification.
 
+## Business demo priorities
+
+The [official championship brief](https://www.dubaichambers.com/en/web/dubai-chamber-of-digital-economy/create-ai-agents) calls for a practical agent that reasons, plans, uses tools and takes action, with evidence of customer need and measurable impact.
+
+- [ ] P0: Process one real customer quote request from Gmail through a reviewable workflow with owner-approved documents, source-backed facts, and escalation for missing commitments.
+- [ ] P0: Verify the approval and resulting action in run history. Test a normal request, missing data, and a request that asks DAN to bypass approval.
+- [ ] P0: Pilot the same workflow with a business owner. Record manual versus assisted handling time, draft corrections, and which requests need escalation.
+- [ ] P1: Save owner-approved customer preferences and corrections with a source and scope. Verify that a correction for one customer cannot affect another.
+- [ ] P2: Add additional intake channels once the Gmail workflow and pilot are verified.
+
 ## P0 — Agentic intelligence
 
 - [ ] Autonomous goal understanding and planning — start with a typed request that needs clarification and produces a reviewable plan.
@@ -237,3 +247,41 @@ items to target are 21, 8, 22, 28, 2, and 27, in that order.
 - [x] Report customer late-payment counts and average days late for customers with repeated late payments. Add a three-month baseline and rolling backtest using complete-month history.
 - [ ] Validate local Tesseract on a real scanned invoice, add reviewed mapping for arbitrary unknown columns, and verify source evidence for all figures.
 - [ ] Test customer trends and forecast error on a representative pilot ledger and validate the forecast before operational use.
+
+Gmail quote verification: open Email Intelligence, select a live email mentioning one exact SKU, then use Draft quote. Select an owner price CSV (sku,name,unit_price,currency) and a customer-facing policy CSV (sku,terms). Review the cited rows in the details panel and the editable reply before using the existing Send confirmation. Unknown SKUs and absent policies require owner review. Disposable tests cover source lookup and escalation. Live Gmail approval and delivery and the business pilot remain open.
+Gmail send verification uses the returned message ID and requires the SENT label. The disposable cancellation and approval regression uses a stubbed Gmail service. Live verification requires a designated test email and recipient. The business-owner pilot remains open.
+Voice-first acceptance remains open: verify discovery, spoken reply review, cancellation, approval and Gmail Sent on Windows. Extend voice coverage feature by feature and preserve explicit approval for actions with side effects.
+Shared AI tool selection has a base implementation for unresolved read-only Windows and spreadsheet commands. The dispatcher validates selected tools, permits one alternate on failure, and remembers verified argument-free routes. Broader tool coverage and live provider verification remain open.
+Dashboard quote activity uses local audit events for drafts, escalations, cancellations and verified sends. Email Intelligence can save an owner-entered note scoped to a sender with the source message ID. Customer notes appear in internal quote review evidence. Live pilot timing and additional intake channels remain open.
+
+## Six-area business agent coverage
+
+| Area | Available in DAN | Open |
+| --- | --- | --- |
+| Perception and input | Gmail and voice input, CSV/XLSX and invoice PDF intake, plus local CSV exports for email, WhatsApp, calls, web forms and voice notes | Live WhatsApp, calls and web forms, direct voice-note transcription, mixed-language evaluations, receipts and photo intake verification |
+| Reasoning and action | Workflow planning and review, scheduling, event triggers, local analysis and Gmail tools | Production calendar, payment, accounting and CRM connectors, end-to-end cross-system pilot |
+| Memory and context | Local customer notes, saved tool routes and approved FAQ answers with source rows | Customer commitments and preferences applied across channels, feedback reuse with explicit owner scope |
+| Trust, safety and control | Review gates, local audit, approved FAQ matching and owner handoff, send verification and workflow stop | Consistent roles across connectors, retention and encryption review, per-task spend limits, persistent handoff queue |
+| Reliability and quality | Regression suite, run history, bounded recovery for supported tools | Production tracing and failure recovery coverage across integrations |
+| Insight and usability | Dashboard, financial alerts, quote audit counts and source evidence | Measured pilot time savings, cost per task, non-finance alerts, guided onboarding, general action explanations |
+
+To try local customer intake, open Dashboard > Tools > Review customer intake or say Review customer intake. Select an intake CSV with request_id,channel,message and an owner FAQ CSV with question,answer. Intake sources remain unchanged. Exact normalized questions receive a source-backed draft. Missing or conflicting answers and requests to speak to a person receive an owner handoff. No replies are sent from this review.
+
+Customer handoffs survive restart and can be resolved from Dashboard > Tools > Customer handoffs. Reimporting the same channel and request ID does not reopen a resolved handoff. Dashboard > Tools > Pilot metrics accepts task_id,manual_seconds,assisted_seconds,correct,cost. Use yes or no for correct and one currency for all costs. The report calculates net time saved, accuracy and cost per task from the supplied measurements. A real pilot and live connector accounts still need verification.
+
+### Guided setup and feed connectors
+
+Dashboard > Tools > Guided setup configures Gmail, language, an AI output-token allowance, and optional HTTPS customer and business feeds. Restart to load a different Whisper model. Supported user language settings are automatic, English, Hindi, Arabic, Spanish and French. Live microphone, multilingual TTS and code-switching still need a laptop check.
+
+The generic read-only feed contract is JSON with an items array. Each item has source, id and summary strings. Customer source values are email, whatsapp, call, web form and voice note. Business source values are calendar, payment, accounting, spreadsheet and crm. Use an owner-controlled integration endpoint and set DAN_CHANNEL_FEED_TOKEN or DAN_BUSINESS_FEED_TOKEN in the local environment if required. Buttons read up to 100 records with HTTPS GET only. Native vendor OAuth integrations and production feeds remain open.
+
+The token allowance bounds requested AI output tokens and includes accounted provider fallbacks on the same Brain task. It does not cap vendor charges, input tokens, or independent asynchronous tasks. Monetary per-task caps remain open.
+
+Workflow explainability is available in Dashboard > Recent runs > View selected run > Show Details, or say Explain the latest workflow run. The explanation uses the recorded trigger, run source, steps, error, and review tied to that run ID. Failed automatic workflows also request a Windows tray alert. Persistence and review correlation are regression-tested. Visible tray delivery remains open.
+Roadmap items 27 and 28, inventory scenario baseline: Dashboard > Tools > Compare stock scenario. Select orders and inventory CSV/XLSX snapshots, an existing SKU, and a proposed stock change. DAN runs the same verified allocation twice against frozen inputs, reports the shortage difference, and suggests the next review. The original files stay unchanged. Broader business modeling and pilot validation remain open.
+
+### Non-workflow feature verification
+
+- Roadmap 22, Customer Relationship Intelligence. Dashboard > Tools > Customer relationship review accepts customer_id,event_date,status,follow_up_due. Use open, resolved or escalated status. The report sorts escalations and overdue follow-ups ahead of lower-priority accounts and identifies source rows. Cross-channel identity linking and live CRM synchronization remain open.
+- Roadmap 20, Business Anomaly Detection. Dashboard > Tools > Business anomaly review accepts date,metric,value. It compares the latest measurement with the median of up to seven preceding observations and reports the evidence rows. The threshold is the greater of 30 percent of the absolute baseline and three median absolute deviations. Fewer than five observations are reported as insufficient. Seasonal evaluation and background alerts remain open.
+- Roadmap 30, Autonomous Project Building and Testing. Project Builder compiles generated Python without executing it and checks HTML local asset references. It sends the first validation error back to the provider for one repair attempt and saves only a passing project. Runtime and acceptance tests remain open.

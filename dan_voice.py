@@ -42,7 +42,7 @@ from dan_core import (
 _whisper_lock = threading.Lock()
 
 SR = 16000
-DEFAULT_WHISPER_MODEL = "tiny.en"
+DEFAULT_WHISPER_MODEL = "base.en"
 
 class CopilotKeyListener:
     """Listen for Win+Shift+F23 without binding the Calculator key."""
@@ -370,9 +370,9 @@ class Voice(QObject):
         lang = load_conf().get("whisper_lang", "en")
         lang = None if lang in ("", "auto", None) else lang
         segments, _ = model.transcribe(
-            audio, language=lang, beam_size=1, temperature=0.0,
+            audio, language=lang, beam_size=3, temperature=0.0,
             compression_ratio_threshold=2.0, log_prob_threshold=-0.8, no_speech_threshold=0.5,
-            hotwords="DAN, CSV, Excel, invoice, invoice email, Gmail, inventory, workflow, fulfillment",
+            hotwords="DAN, CSV, Excel, invoice, invoice email, Gmail, quote, price list, policies, Desktop, Downloads, inventory, workflow, fulfillment",
             vad_filter=True,
             vad_parameters=dict(threshold=0.5, min_silence_duration_ms=450, speech_pad_ms=250),
             condition_on_previous_text=False,
@@ -708,51 +708,109 @@ def ping():
     except Exception:
         pass
 
-def play_mp3(path):
+def play_mp3(path, cancelled):
     mci = ctypes.windll.winmm.mciSendStringW
-    mci('close jarvis', None, 0, 0)
-    mci(f'open "{path}" type mpegvideo alias jarvis', None, 0, 0)
-    mci('play jarvis wait', None, 0, 0)
-    mci('close jarvis', None, 0, 0)
+
+    def send(command):
+        if mci(command, None, 0, 0):
+            raise RuntimeError("Windows audio playback failed.")
+
+    send(f'open "{path}" type mpegvideo alias dan_reply')
+    try:
+        if cancelled.is_set():
+            return
+        send("play dan_reply")
+        mode = ctypes.create_unicode_buffer(64)
+        while not cancelled.wait(0.05):
+            if mci("status dan_reply mode", mode, len(mode), 0):
+                raise RuntimeError("Could not check Windows audio playback.")
+            if mode.value == "stopped":
+                break
+    finally:
+        mci("stop dan_reply", None, 0, 0)
+        mci("close dan_reply", None, 0, 0)
+
 
 _edge_warned = False
 
-def _speak_local(text):
-    if not pyttsx3:
+
+def _speak_local(text, cancelled):
+    if not pyttsx3 or cancelled.is_set():
         return False
     try:
         engine = pyttsx3.init()
         engine.setProperty("rate", 175)
         engine.say(text)
-        engine.runAndWait()
+        engine.startLoop(False)
+        try:
+            while True:
+                engine.iterate()
+                if cancelled.wait(0.025) or not engine.isBusy():
+                    break
+        finally:
+            if cancelled.is_set():
+                engine.stop()
+            engine.endLoop()
         return True
     except Exception:
         return False
 
 
-def speak(text):
-    """Natural voice: Microsoft neural voice via edge-tts (internet). Falls back to the best Windows voice."""
-    if MUTED["v"]:
-        return
-    text = text[:220]
+def speak(text, *, finished=None):
+    """Play a reply and return an event that interrupts synthesis or playback."""
+    cancelled = threading.Event()
+    if MUTED["v"] or not text.strip():
+        if finished:
+            finished()
+        return cancelled
+
     def run():
         global _edge_warned
-        with _tts_lock:
-            if SYSTEM == "Windows" and len(text) <= 100 and _speak_local(text):
-                return
-            if edge_tts and SYSTEM == "Windows":
-                try:
-                    vid, rate, pitch = VOICES[CURRENT["voice"]]
-                    path = os.path.join(tempfile.gettempdir(), f"jarvis_{int(time.time() * 1000)}.mp3")
-                    asyncio.run(edge_tts.Communicate(text, vid, rate=rate, pitch=pitch).save(path))
-                    play_mp3(path)
-                    try: os.remove(path)
-                    except Exception: pass
+        try:
+            with _tts_lock:
+                if cancelled.is_set():
                     return
-                except Exception:
-                    if not _edge_warned:
-                        _edge_warned = True
-                        print("[DAN] edge-tts failed, using the robotic fallback voice:")
-                        traceback.print_exc()
-            _speak_local(text)
+                if SYSTEM == "Windows" and len(text) <= 100 and _speak_local(text, cancelled):
+                    return
+                if edge_tts and SYSTEM == "Windows" and not cancelled.is_set():
+                    try:
+                        vid, rate, pitch = VOICES[CURRENT["voice"]]
+                        voice_for_language = {
+                            "Hindi": "hi-IN-MadhurNeural", "Arabic": "ar-AE-HamdanNeural",
+                            "Spanish": "es-ES-AlvaroNeural", "French": "fr-FR-HenriNeural",
+                        }
+                        vid = voice_for_language.get(load_conf().get("assistant_language"), vid)
+                        with tempfile.TemporaryDirectory(prefix="dan-tts-") as folder:
+                            path = os.path.join(folder, "reply.mp3")
+
+                            async def synthesize():
+                                voice = edge_tts.Communicate(text, vid, rate=rate, pitch=pitch)
+                                task = asyncio.create_task(asyncio.wait_for(voice.save(path), timeout=25))
+                                while not task.done() and not cancelled.is_set():
+                                    await asyncio.wait({task}, timeout=0.05)
+                                if cancelled.is_set() and not task.done():
+                                    task.cancel()
+                                    try:
+                                        await task
+                                    except asyncio.CancelledError:
+                                        pass
+                                else:
+                                    await task
+
+                            asyncio.run(synthesize())
+                            if not cancelled.is_set():
+                                play_mp3(path, cancelled)
+                        return
+                    except Exception:
+                        if not _edge_warned:
+                            _edge_warned = True
+                            print("[DAN] Neural speech failed. Using the local voice.")
+                            traceback.print_exc()
+                if not cancelled.is_set():
+                    _speak_local(text, cancelled)
+        finally:
+            if finished:
+                finished()
+
     threading.Thread(target=run, daemon=True).start()
+    return cancelled

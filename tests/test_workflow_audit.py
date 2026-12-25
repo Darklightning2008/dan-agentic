@@ -35,3 +35,19 @@ class WorkflowAuditTests(unittest.TestCase):
                 workflows, "_atomic_json", side_effect=OSError("write failed")):
             with self.assertRaisesRegex(OSError, "audit log"):
                 workflows.record_run_review(home, "demo", "retry", True)
+
+    def test_explanation_uses_only_correlated_approval_and_persisted_source(self):
+        from operations.dan_run_evidence import explain_run
+
+        graph = workflows.new_workflow()
+        with tempfile.TemporaryDirectory() as home:
+            runner = workflows.WorkflowRunner(home, home)
+            run_id = workflows.record_run_review(home, graph["id"], "run", True)
+            runner.run(graph, run_id=run_id).join(5)
+            run = workflows.execution_history(home)[0]
+            self.assertEqual(run["run_source"], "manual")
+            workflows.record_run_review(home, graph["id"], "retry", False)
+            result = explain_run(run, workflows.workflow_audit(home))
+            self.assertIn("Execution source: manual", result)
+            self.assertIn("Review: run was approved.", result)
+            self.assertNotIn("declined", result)

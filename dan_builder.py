@@ -175,10 +175,11 @@ def create_project(request, context, kind, desktop_dir):
         raise ValueError("Choose either a website or a Python program.")
 
     from dan_ai import ai_complete, llm_cfg
+    from operations.dan_project_checks import check_project
 
     config = llm_cfg()
-    if not (config.get("openrouter_key") or config.get("gemini_key")):
-        raise RuntimeError("Set an OpenRouter or Gemini API key before building a project.")
+    if not (config.get("openrouter_key") or config.get("gemini_key") or config.get("ollama_enabled")):
+        raise RuntimeError("Configure an AI provider before building a project.")
     coding_guidance = ""
     try:
         import dan_agents
@@ -194,11 +195,13 @@ def create_project(request, context, kind, desktop_dir):
     for attempt in range(2):
         try:
             response = ai_complete(
-                config, [{"role": "user", "content": prompt}],
+                config, [{"role": "user", "content": prompt if not attempt else
+                          f"{prompt}\n\nRepair this validation failure: {last_error}"}],
                 SYSTEM_PROMPT + coding_guidance + (RETRY_PROMPT if attempt else ""),
                 max_tokens=9000 if attempt == 0 else 11000,
                 tier="fast" if attempt == 0 else "smart", web=False)
             name, files = _parse_project_response(response, kind)
+            checks = check_project(files)
             break
         except ValueError as error:
             last_error = error
@@ -212,4 +215,5 @@ def create_project(request, context, kind, desktop_dir):
         "kind": kind,
         "folder": folder,
         "files": files,
+        "checks": checks,
     }

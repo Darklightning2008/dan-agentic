@@ -810,7 +810,8 @@ class WorkflowCancelled(Exception):
 
 
 def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
-                 cancel_event=None, on_progress=None, allowed_tools=None, run_id=None, column_resolver=None):
+                 cancel_event=None, on_progress=None, allowed_tools=None, run_id=None, column_resolver=None,
+                 run_source=None):
     """Run one validated graph and persist a compact execution record."""
     workflow = validate_workflow(workflow)
     nodes = {node["id"]: node for node in workflow["nodes"]}
@@ -844,6 +845,8 @@ def run_workflow(workflow, desktop_dir, notify, *, trigger_data=None, home=None,
                     ready.append(edge["to"])
     execution = {"id": run_id or uuid.uuid4().hex, "workflow_id": workflow["id"], "workflow": workflow["name"],
                  "trigger": trigger["type"], "started": time.time(), "status": "running", "nodes": []}
+    if run_source:
+        execution["run_source"] = run_source
     try:
         input_json = json.dumps(context, ensure_ascii=False)
         execution["input_data"] = json.loads(input_json) if len(input_json) <= 20_000 else {}
@@ -1009,19 +1012,28 @@ class WorkflowRunner:
             if original_progress:
                 original_progress(update)
         options["on_progress"] = progress
+        started = time.time()
         try:
             execution = run_workflow(workflow, self.desktop_dir, notify_override or self.notify,
-                                     trigger_data=trigger_data, home=self.home, **options)
+                                     trigger_data=trigger_data, home=self.home, run_source=run_source, **options)
         except WorkflowRunFailed as error:
             execution = error.execution
             execution["run_source"] = run_source
             self.on_result(execution)
         except Exception as error:
             execution = {
+                "id": options.get("run_id") or uuid.uuid4().hex,
                 "workflow_id": workflow["id"], "workflow": workflow["name"],
-                "status": "failed", "error": str(error),
+                "status": "failed", "error": str(error), "run_source": run_source,
+                "started": started, "finished": time.time(), "nodes": [],
             }
-            execution["run_source"] = run_source
+            history_saved = _record_execution(self.home, execution)
+            audit_saved = _append_record(_audit_path(self.home), {
+                "run_id": execution["id"], "workflow_id": workflow["id"],
+                "at": execution["finished"], "event": "execution", "status": "failed", "steps": [],
+            })
+            if not history_saved or not audit_saved:
+                execution["history_warning"] = "Workflow history or audit data could not be saved."
             self.on_result(execution)
         else:
             execution["run_source"] = run_source

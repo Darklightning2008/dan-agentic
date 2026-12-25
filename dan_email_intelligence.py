@@ -3,6 +3,7 @@
 import datetime as dt
 import hashlib
 import json
+from pathlib import Path
 import os
 import re
 import tempfile
@@ -295,3 +296,22 @@ def reply_prompt(thread, user_request, tone):
             "Do not invent commitments, prices, dates, or availability. Return only the reply body.\n\n"
             + "\n\n".join(rows))
 
+
+def quote_activity():
+    """Count recorded quote events without reading any message content."""
+    path = Path(_data_dir()) / "audit.jsonl"
+    counts = {status: 0 for status in ("drafted", "escalated", "cancelled", "approved", "sent")}
+    try:
+        with path.open(encoding="utf-8") as source:
+            for line in source:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("operation") == "quote":
+                    status = event.get("status")
+                    if isinstance(status, str) and status in counts:
+                        counts[status] += 1
+    except FileNotFoundError:
+        pass
+    return counts

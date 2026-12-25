@@ -1,9 +1,26 @@
 
 
 import json, os, re, urllib.request, urllib.error
+from contextvars import ContextVar
+from functools import wraps
+
+_task_budget = ContextVar("dan_task_budget", default=None)
+
+
+def with_task_budget(function):
+    @wraps(function)
+    def run(*args, **kwargs):
+        if _task_budget.get() is not None:
+            return function(*args, **kwargs)
+        token = _task_budget.set([])
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _task_budget.reset(token)
+    return run
 from urllib.parse import quote, quote_plus, urlparse
 
-SYS_CHAT = ("You are J.A.R.V.I.S., a calm, polite and quietly witty desktop assistant and study helper. Chat naturally "
+SYS_CHAT = ("You are DAN, a desktop assistant for business operations. Use a direct, professional tone. Never claim you read a mailbox, saw a quote, or took an action without an actual tool result. Never invent email subjects, senders, prices, or message counts. Chat naturally "
             "in 1-3 short sentences. For anything complex, give a brief answer and offer to go deeper. Plain text only.")
 
 SYS_DOUBT = ("You are J.A.R.V.I.S., a precise and patient tutor for a first-year engineering college student. Solve "
@@ -71,7 +88,9 @@ def llm_cfg():
            "order": order,
            "ollama_enabled": bool(c.get("ollama_enabled", False)),
            "ollama_url": c.get("ollama_url", "http://localhost:11434"),
-           "ollama_model": c.get("ollama_model", DEFAULT_MODELS["ollama_smart"])}
+           "ollama_model": c.get("ollama_model", DEFAULT_MODELS["ollama_smart"]),
+           "task_output_token_budget": c.get("task_output_token_budget", 8192),
+           "assistant_language": c.get("assistant_language", "")}
     for k in ("or_fast", "or_smart", "gem_fast", "gem_smart"):
         if c.get(k):
             cfg[k] = c[k]
@@ -127,10 +146,29 @@ def _openrouter(cfg, messages, system, max_tokens, tier, img, web):
             c = [{"type": "text", "text": c},
                  {"type": "image_url", "image_url": {"url": "data:image/png;base64," + img}}]
         msgs.append({"role": m["role"], "content": c})
-    d = _post("https://openrouter.ai/api/v1/chat/completions",
-              {"Authorization": "Bearer " + cfg["openrouter_key"],
-               "HTTP-Referer": "https://localhost/dan", "X-Title": "DAN Desktop"},
-              {"model": model, "messages": msgs, "max_tokens": max_tokens})
+    headers = {"Authorization": "Bearer " + cfg["openrouter_key"],
+               "HTTP-Referer": "https://localhost/dan", "X-Title": "DAN Desktop"}
+    payload = {"model": model, "messages": msgs, "max_tokens": max_tokens}
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    try:
+        d = _post(url, headers, payload)
+    except RuntimeError as error:
+        match = re.search(r"can only afford ([0-9,]+)", str(error), re.I)
+        if not str(error).startswith("HTTP 402") or match is None:
+            raise
+        affordable = int(match[1].replace(",", ""))
+        retry_limit = min(max_tokens - 1, affordable * 9 // 10,
+                          cfg.get("budget_retry_tokens", max_tokens))
+        if retry_limit < 32:
+            raise RuntimeError("OpenRouter cannot fund this request at the current balance.") from None
+        if "budget_retry_tokens" in cfg:
+            cfg["budget_retry_tokens"] -= retry_limit
+        try:
+            d = _post(url, headers, {**payload, "max_tokens": retry_limit})
+        except RuntimeError as retry_error:
+            if str(retry_error).startswith("HTTP 402"):
+                raise RuntimeError("OpenRouter cannot fund this request at the current balance.") from None
+            raise
     if "error" in d:
         raise RuntimeError(str(d["error"])[:300])
     return (d["choices"][0]["message"].get("content") or "").strip()
@@ -200,6 +238,18 @@ def ai_complete(cfg, messages, system, max_tokens=400, tier="fast", img_b64=None
     """messages = [{'role': 'user'|'assistant', 'content': str}], last one is the user turn.
     Tries OpenRouter then Gemini. web=True: Tavily results are added as context when a Tavily key exists,
     otherwise the provider's own web search is used. Raises RuntimeError if everything fails."""
+    from operations.dan_live_feeds import requested_token_budget
+
+    task_budget = _task_budget.get()
+    remaining = requested_token_budget(cfg)
+    if task_budget is not None:
+        if task_budget:
+            remaining = min(remaining, task_budget[0])
+        else:
+            task_budget.append(remaining)
+    language = cfg.get("assistant_language")
+    if language in {"English", "Hindi", "Arabic", "Spanish", "French"}:
+        system += f" Reply to the user in {language} when appropriate. Preserve requested output formats, quotations and identifiers."
     errors, native_web = [], web
     if web and cfg.get("tavily_key"):
         try:
@@ -219,11 +269,28 @@ def ai_complete(cfg, messages, system, max_tokens=400, tier="fast", img_b64=None
             continue
         for use_web in ([True] if native_web else [False]):
             try:
-                text = fn(cfg, messages, system, max_tokens, tier, img_b64, use_web)
+                overhead = 2048 if name == "gemini" else 0
+                requested = min(max_tokens, remaining - overhead)
+                if requested < 32:
+                    errors.append(f"{name}: skipped because the output token budget is too low")
+                    continue
+                remaining -= requested + overhead
+                if task_budget is not None:
+                    task_budget[0] = remaining
+                provider_cfg = {**cfg, "budget_retry_tokens": remaining}
+                text = fn(provider_cfg, messages, system, requested, tier, img_b64, use_web)
+                if name == "openrouter":
+                    remaining = min(remaining, provider_cfg.get("budget_retry_tokens", remaining))
+                    if task_budget is not None:
+                        task_budget[0] = remaining
                 if text:
                     return text
                 errors.append(f"{name}: empty answer")
             except Exception as e:
+                if name == "openrouter":
+                    remaining = min(remaining, provider_cfg.get("budget_retry_tokens", remaining))
+                    if task_budget is not None:
+                        task_budget[0] = remaining
                 errors.append(f"{name}: {e}")
     raise RuntimeError(" | ".join(errors) or "no API key set")
 
