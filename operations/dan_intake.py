@@ -51,7 +51,8 @@ def review_intake(inbox_path, knowledge_path):
             source = f"{Path(knowledge_path).name} row {source_line}"
             reason = ""
         results.append({"id": identifier, "channel": channel, "message": message,
-                        "intake_row": line, "answer": answer, "source": source, "handoff": reason})
+                        "intake_row": line, "answer": answer, "source": source, "handoff": reason,
+                        "evidence_level": "Exact approved match" if answer else "Owner verification required"})
     return results
 
 def record_handoffs(home, rows):

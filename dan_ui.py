@@ -972,17 +972,40 @@ class AgentManagerWindow(Panel):
 
 class EmailIntelligenceSignals(QObject):
     loaded = Signal(object)
+    original_ready = Signal(str, object)
     summary = Signal(str, str)
     drafted = Signal(str, str, str, str)
     sent = Signal(str, bool)
 
 
 class EmailIntelligenceWindow(Panel):
-    """Gmail dashboard for inbox triage, safe reply drafts, and reminders."""
-    def __init__(self, dog):
-        super().__init__("EMAIL INTELLIGENCE", (940, 780), "email_intelligence")
+    """Gmail window for inbox triage and review-first replies."""
+    def __init__(self, dog, *, quote_only=False, brief=False, load_on_open=True):
+        title, key = (("TODAY’S GMAIL BRIEF", "daily_gmail_brief") if brief else
+                      ("QUOTE EMAILS", "quote_email_review") if quote_only else
+                      ("EMAIL INTELLIGENCE", "email_intelligence"))
+        super().__init__(title, (940, 780), key)
         self.setWindowFlags(Qt.Window)
         self.setMinimumSize(760, 640)
+        self.quote_only = quote_only
+        self.brief = brief
+        self.setWindowTitle("DAN · Today's Gmail brief" if brief else
+                            "DAN · Quote emails" if quote_only else "DAN · Email")
+        if quote_only or brief:
+            self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+            self.setStyleSheet("""
+                QFrame#root { background: #f6f8fc; border: 1px solid #dbe2ed; border-radius: 12px; }
+                QLabel, QWidget { color: #182335; font: 10pt 'Segoe UI'; }
+                QListWidget, QTextBrowser, QPlainTextEdit, QLineEdit, QComboBox {
+                    background: white; border: 1px solid #c9d3e2; border-radius: 6px; padding: 5px;
+                }
+                QListWidget::item { padding: 8px; }
+                QListWidget::item:selected { background: #dce8ff; color: #102951; }
+                QPushButton { background: white; border: 1px solid #c9d3e2; border-radius: 6px; padding: 6px 10px; }
+                QPushButton:hover { background: #e8f0ff; }
+                QPushButton[accent="true"] { background: #234fb5; color: white; }
+                QPushButton:disabled { color: #788597; background: #edf1f6; }
+            """)
         icon_path = ICON_ICO if os.path.exists(ICON_ICO) else ICON_PNG
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
@@ -996,6 +1019,8 @@ class EmailIntelligenceWindow(Panel):
         self._active_inbox_request = None
         self.signals = EmailIntelligenceSignals()
         self.signals.loaded.connect(self._loaded)
+        self.signals.original_ready.connect(self._show_full_email)
+        self._original_loading = set()
         self.signals.summary.connect(self._summary_ready)
         self.signals.drafted.connect(self._draft_ready)
         self.signals.sent.connect(self._sent)
@@ -1011,7 +1036,7 @@ class EmailIntelligenceWindow(Panel):
         self.search_button = QPushButton("Search")
         self.search_button.clicked.connect(self._render_rows)
         search_row.addWidget(self.search_button)
-        self.refresh_button = QPushButton("Refresh inbox")
+        self.refresh_button = QPushButton("Refresh brief" if brief else "Refresh quote emails" if quote_only else "Refresh inbox")
         self.refresh_button.clicked.connect(self.refresh)
         search_row.addWidget(self.refresh_button)
         self.connect_button = QPushButton("Connect Gmail")
@@ -1044,10 +1069,16 @@ class EmailIntelligenceWindow(Panel):
         self.email_list = QListWidget()
         self.email_list.setMinimumWidth(320)
         self.email_list.currentRowChanged.connect(self._select_email)
-        split.addWidget(self.email_list, 1)
+        messages_panel = QVBoxLayout()
+        messages_panel.addWidget(QLabel("Needs your attention" if brief else "Quote emails" if quote_only else "Inbox messages"))
+        messages_panel.addWidget(self.email_list)
+        split.addLayout(messages_panel, 1)
         self.details = QTextBrowser()
         self.details.setOpenExternalLinks(False)
-        split.addWidget(self.details, 2)
+        review_panel = QVBoxLayout()
+        review_panel.addWidget(QLabel("Email review"))
+        review_panel.addWidget(self.details)
+        split.addLayout(review_panel, 2)
         self.body.addLayout(split, 3)
 
         actions = QHBoxLayout()
@@ -1067,6 +1098,11 @@ class EmailIntelligenceWindow(Panel):
         self.quote_button = QPushButton("Draft quote")
         self.quote_button.clicked.connect(self._draft_quote)
         actions.addWidget(self.quote_button)
+        if quote_only:
+            read_button = QPushButton("Show email text")
+            read_button.clicked.connect(lambda: self.details.setPlainText(
+                self.selected.get("body", "") if self.selected else "Select a quote email first."))
+            actions.addWidget(read_button)
         self.customer_note_button = QPushButton("Customer note")
         self.customer_note_button.clicked.connect(self._review_customer_note)
         actions.addWidget(self.customer_note_button)
@@ -1074,9 +1110,6 @@ class EmailIntelligenceWindow(Panel):
 
         self.body.addWidget(QLabel("Reply draft · editable before sending"))
         compose = QHBoxLayout()
-        self.tone = QComboBox()
-        self.tone.addItems(["Professional", "Friendly", "Formal", "Concise"])
-        compose.addWidget(self.tone)
         self.recipient = QLineEdit()
         self.recipient.setPlaceholderText("Recipient")
         self.recipient.textChanged.connect(self._update_action_buttons)
@@ -1112,7 +1145,8 @@ class EmailIntelligenceWindow(Panel):
         except OSError:
             self.connect_button.setVisible(True)
         self._refresh_followups()
-        self.refresh()
+        if load_on_open:
+            self.refresh()
 
     def refresh(self):
         if self.busy:
@@ -1121,7 +1155,9 @@ class EmailIntelligenceWindow(Panel):
         self.busy = True
         self.refresh_button.setEnabled(False)
         self._update_action_buttons()
-        self.status.setText("Reading up to 15 recent inbox messages…")
+        self.status.setText("Preparing your Gmail brief…" if self.brief else
+                            "Finding recent quote requests…" if self.quote_only else
+                            "Reading up to 15 recent inbox messages…")
         self._inbox_request += 1
         request = self._inbox_request
         self._active_inbox_request = request
@@ -1130,10 +1166,15 @@ class EmailIntelligenceWindow(Panel):
         def fetch():
             try:
                 if dan_gmail.is_configured():
-                    rows = [dan_email_intelligence.analyze_email(item) for item in dan_gmail.list_inbox(15)]
+                    if self.brief:
+                        rows = dan_email_intelligence.rank_daily_brief(dan_gmail.list_inbox(15, brief=True))
+                    else:
+                        source = dan_gmail.list_quote_requests() if self.quote_only else dan_gmail.list_inbox(15)
+                        rows = [dan_email_intelligence.analyze_email(item) for item in source]
                     self.signals.loaded.emit({"request": request, "messages": rows, "source": "real"})
                 else:
-                    self.signals.loaded.emit({"request": request, "messages": dan_email_intelligence.mock_emails(), "source": "demo"})
+                    self.signals.loaded.emit({"request": request, "messages": [] if self.quote_only or self.brief else
+                                              dan_email_intelligence.mock_emails(), "source": "demo"})
             except Exception as error:
                 self.signals.loaded.emit({"request": request, "error": str(error)})
 
@@ -1149,9 +1190,10 @@ class EmailIntelligenceWindow(Panel):
         self.busy = False
         self.refresh_button.setEnabled(True)
         if result.get("error"):
-            self.source.setText("Gmail data unavailable. Demo data is shown instead; no live emails were loaded.")
+            self.source.setText("Gmail quote results unavailable." if self.quote_only else
+                                "Gmail data unavailable. Demo data is shown instead; no live emails were loaded.")
             self.connect_button.setVisible(True)
-            self.messages = dan_email_intelligence.mock_emails()
+            self.messages = [] if self.quote_only or self.brief else dan_email_intelligence.mock_emails()
             self.status.setText("Gmail error: " + str(result["error"]))
         else:
             self.messages = result["messages"]
@@ -1159,6 +1201,17 @@ class EmailIntelligenceWindow(Panel):
             self.source.setText("DEMO DATA · examples only, not connected to Gmail" if result["source"] == "demo"
                                 else "LIVE GMAIL · read-only inbox analysis; messages are not changed")
             self.status.setText(f"Loaded {len(self.messages)} messages. Select one to inspect extracted facts.")
+        if self.brief:
+            if result.get("error"):
+                self.source.setText("Gmail brief unavailable")
+            elif result["source"] == "real":
+                self.source.setText("Gmail · Top requests needing your attention")
+                if not self.messages:
+                    self.status.setText("No actionable requests were found in the recent inbox sample.")
+            else:
+                self.source.setText("Connect Gmail to see your brief")
+        if self.quote_only and not result.get("error") and result["source"] == "real":
+            self.source.setText("Gmail · Recent quote requests")
         metrics = dan_email_intelligence.dashboard_metrics(self.messages)
         reminders = [item for item in dan_email_intelligence.load_followups() if not item.get("done")]
         overdue = sum(dan_email_intelligence.followup_is_overdue(item) for item in reminders)
@@ -1185,12 +1238,72 @@ class EmailIntelligenceWindow(Panel):
         for item in rows:
             flags = " · URGENT" if item.get("urgent") else ""
             flags += " · UNANSWERED" if item.get("unanswered") else ""
+            if self.brief:
+                entry = QListWidgetItem(item.get("subject") or "(no subject)")
+                card = QWidget()
+                content = QVBoxLayout(card)
+                content.setContentsMargins(8, 5, 8, 5)
+                subject = QLabel(item.get("subject") or "(no subject)")
+                reason = QLabel(item["brief_reason"])
+                for label in (subject, reason):
+                    label.setTextFormat(Qt.PlainText)
+                    label.setWordWrap(True)
+                    content.addWidget(label)
+                button = QPushButton("Read full email")
+                button.clicked.connect(lambda _checked=False, message_id=item["id"]: self._read_full_email(message_id))
+                content.addWidget(button, 0, Qt.AlignLeft)
+                entry.setSizeHint(card.sizeHint())
+                self.email_list.addItem(entry)
+                self.email_list.setItemWidget(entry, card)
+                continue
             self.email_list.addItem(f"{item.get('subject', '(no subject)')}\n"
                                     f"{item.get('from_name', item.get('from', 'Unknown sender'))} · "
                                     f"{item.get('category', 'General')}{flags}")
         self.selected = None
         self.details.setPlainText("Select an email to see its summary, dates, payment details, and actions.")
+        if self.brief and rows:
+            self.email_list.setCurrentRow(0)
         self._update_action_buttons()
+
+    def _read_full_email(self, message_id):
+        if message_id in self._original_loading:
+            return
+        self._original_loading.add(message_id)
+        self.status.setText("Loading the original email…")
+
+        def fetch():
+            try:
+                original = dan_gmail.read_full_email(message_id)
+            except Exception as error:
+                original = {"error": str(error)}
+            self.signals.original_ready.emit(message_id, original)
+
+        threading.Thread(target=fetch, daemon=True, name="dan-original-email").start()
+
+    def _show_full_email(self, message_id, original):
+        self._original_loading.discard(message_id)
+        if original.get("error"):
+            self.status.setText("Could not load the original Gmail email: " + original["error"])
+            return
+        self.status.setText("Original Gmail message loaded.")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Original Gmail email")
+        dialog.resize(760, 520)
+        layout = QVBoxLayout(dialog)
+        heading = QLabel(f"{original['subject']}\nFrom: {original['from']}")
+        heading.setTextFormat(Qt.PlainText)
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+        if original["html"]:
+            layout.addWidget(QLabel("HTML-only email. Showing the original HTML as text."))
+        body = QPlainTextEdit()
+        body.setReadOnly(True)
+        body.setPlainText(original["body"])
+        layout.addWidget(body)
+        copy = QPushButton("Copy original text")
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(original["body"]))
+        layout.addWidget(copy, 0, Qt.AlignLeft)
+        dialog.exec()
 
     def _select_email(self, index):
         previous_id = (self.selected or {}).get("id")
@@ -1219,6 +1332,11 @@ class EmailIntelligenceWindow(Panel):
                  "Payment details: " + (", ".join(item.get("payment_details", [])) or "None detected"),
                  "Required actions: " + ("; ".join(item.get("actions", [])) or "None detected"),
                  "\nShort overview:\n" + item.get("summary", "")]
+        if self.brief:
+            facts = [f"Why it needs attention: {item['brief_reason']}",
+                     f"Source: Gmail · {item.get('from', 'Unknown sender')} · {item.get('date', '')}",
+                     f"Subject: {item.get('subject', '(no subject)')}",
+                     f"Gmail message ID: {item['id']}", "\nShort overview:\n" + item["summary"]]
         self.details.setPlainText("\n".join(facts))
         self._update_action_buttons()
 
@@ -1230,13 +1348,14 @@ class EmailIntelligenceWindow(Panel):
         self.filter_kind.setEnabled(not self.busy)
         available = bool(self.selected and not self.busy)
         real = available and not self.selected.get("mock")
+        reply_allowed = real and not dan_email_intelligence.is_automated_notice(self.selected)
         self.summarize_button.setEnabled(available)
         self.daily_button.setEnabled(not self.busy and bool(self.messages))
         self.followup_button.setEnabled(real)
-        self.reply_button.setEnabled(real)
-        self.quote_button.setEnabled(real)
-        self.customer_note_button.setEnabled(real)
-        has_current_draft = real and self.draft_for_message == self.selected.get("id")
+        self.reply_button.setEnabled(reply_allowed)
+        self.quote_button.setEnabled(reply_allowed)
+        self.customer_note_button.setEnabled(reply_allowed)
+        has_current_draft = reply_allowed and self.draft_for_message == self.selected.get("id")
         self.send_button.setEnabled(has_current_draft and bool(self.recipient.text().strip()) and
                                     bool(self.subject.text().strip()) and bool(self.reply_body.toPlainText().strip()))
 
@@ -1299,7 +1418,7 @@ class EmailIntelligenceWindow(Panel):
 
         from dan_agent_memory import setting
 
-        if not self.selected or self.selected.get("mock"):
+        if not self.selected or self.selected.get("mock") or dan_email_intelligence.is_automated_notice(self.selected):
             return
         sender = (self.selected.get("from_address") or email.utils.parseaddr(self.selected.get("from", ""))[1])
         if not sender or "@" not in sender:
@@ -1325,17 +1444,20 @@ class EmailIntelligenceWindow(Panel):
         import csv
         from operations.dan_quote import prepare_quote
 
-        if self.busy or not self.selected or self.selected.get("mock"):
+        if (self.busy or not self.selected or self.selected.get("mock")
+                or dan_email_intelligence.is_automated_notice(self.selected)):
             return
         self.draft_for_message = None
         self.reply_body.clear()
         self._update_action_buttons()
-        prices, _ = QFileDialog.getOpenFileName(self, "Owner price list", "", "CSV (*.csv)")
-        if not prices:
-            return
-        policies, _ = QFileDialog.getOpenFileName(self, "Approved customer-facing policy", "", "CSV (*.csv)")
-        if not policies:
-            return
+        sources = self.dog._quote_sources
+        if not sources:
+            try:
+                sources = self.dog._read_desktop_quote_sources()
+            except (ValueError, OSError):
+                self.status.setText("Add the price and policy CSV paths to Desktop dan_path.txt, then retry.")
+                return
+        prices, policies = map(str, sources)
         sender = self.selected.get("from_address") or email.utils.parseaddr(self.selected.get("from", ""))[1]
         try:
             if not sender:
@@ -1370,36 +1492,25 @@ class EmailIntelligenceWindow(Panel):
         self.details.setPlainText("Quote evidence\n" + proof + "\nReview quantity, availability and delivery before approving.")
 
     def _draft_reply(self):
-        if not self.selected or self.selected.get("mock"):
-            self.status.setText("Connect Gmail and select a real email before drafting a reply.")
+        item = self.selected
+        if self.busy or not item or item.get("mock"):
             return
-        intent, ok = QInputDialog.getText(self, "Draft email reply", "What should your reply communicate?")
-        if not ok or not intent.strip():
-            self.status.setText("No reply draft was created. Enter the key point you want to communicate.")
+        if dan_email_intelligence.is_automated_notice(item):
+            self.status.setText("This is an automated notice. Review the issue without replying by email.")
             return
-        if self.busy:
+        subject = (item.get("subject") or "").strip()
+        text = f"{subject} {item.get('body', '')}"
+        if re.search(r"\b(?:quote|quotation|pricing|unit price|price list|rfq)\b", text, re.I):
+            self._draft_quote()
             return
-        selected = dict(self.selected)
-        tone = self.tone.currentText()
-        self.busy = True
-        self._update_action_buttons()
-        self.status.setText("Preparing a reply from the conversation context…")
-
-        def draft():
-            try:
-                thread = dan_gmail.get_thread(selected.get("thread_id")) if selected.get("thread_id") else [selected]
-                from dan_ai import ai_complete, llm_cfg, SYS_EMAIL_REPLY
-                prompt = dan_email_intelligence.reply_prompt(thread or [selected], intent, tone)
-                body = ai_complete(llm_cfg(), [{"role": "user", "content": prompt}], SYS_EMAIL_REPLY,
-                                   max_tokens=900, tier="smart", web=False)
-                sender = selected.get("from_address") or email.utils.parseaddr(selected.get("from", ""))[1]
-                subject = selected.get("subject", "").strip()
-                subject = subject if subject.casefold().startswith("re:") else "Re: " + subject
-                self.signals.drafted.emit("ok", sender, subject[:240], body.strip()[:20000])
-            except Exception as error:
-                self.signals.drafted.emit("error", "", "", str(error))
-
-        threading.Thread(target=draft, daemon=True, name="dan-email-reply-draft").start()
+        sender = item.get("from_address") or email.utils.parseaddr(item.get("from", ""))[1]
+        if not sender:
+            self.status.setText("Owner review required: this email has no usable sender address.")
+            return
+        if not subject.casefold().startswith("re:"):
+            subject = "Re: " + subject
+        self._draft_ready("ok", sender, subject[:240], "Thanks for reaching out. We’ve received your message.")
+        self.status.setText("Acknowledgement drafted. Add a verified answer if needed, then review before sending.")
 
     def _draft_ready(self, kind, recipient, subject, body):
         self.busy = False
@@ -1420,6 +1531,9 @@ class EmailIntelligenceWindow(Panel):
         self.status.setText("Reply draft ready and editable. It has not been sent.")
 
     def _confirm_send(self):
+        if self.selected and dan_email_intelligence.is_automated_notice(self.selected):
+            self.status.setText("Automated notices are for review; no email was sent.")
+            return
         if not self.selected or self.selected.get("mock") or self.draft_for_message != self.selected.get("id"):
             self.status.setText("Select a live email and draft a reply for that message before sending.")
             return
@@ -1438,6 +1552,8 @@ class EmailIntelligenceWindow(Panel):
         box.button(QMessageBox.No).setText("Cancel")
         box.setDefaultButton(QMessageBox.No)
         operation = self.__dict__.get("draft_operation", "reply")
+        if self.__dict__.get("quote_only", False):
+            self.dog._voice_quote = None
         if box.exec() != QMessageBox.Yes:
             try:
                 dan_email_intelligence.audit_event(self.selected.get("id"), operation, "cancelled")
@@ -1759,6 +1875,8 @@ class WorkflowRuntimeSignals(QObject):
     voice_quote_ready = Signal(object)
     speech_finished = Signal(int, bool)
     live_feed_ready = Signal(str, str)
+    media_review_ready = Signal(str, str)
+    followup_alert_ready = Signal(str, str)
     finance_email_result = Signal(str)
     scheduled_finance_contact = Signal(object)
     bank_check_success = Signal()
@@ -4281,6 +4399,8 @@ class Dog(QWidget):
         self.coding_assistant = None
         self.agent_manager = None
         self.email_intelligence = None
+        self.quote_email_window = None
+        self.daily_brief_window = None
         self.workflow_builder = None
         self.dashboard = None
         self.latest_finance_review = ""
@@ -4297,6 +4417,8 @@ class Dog(QWidget):
                                and isinstance(policy_csv, str) and policy_csv else None)
         self.workflow_runtime_signals.voice_quote_ready.connect(self._voice_quote_ready)
         self.workflow_runtime_signals.live_feed_ready.connect(self._show_live_feed)
+        self.workflow_runtime_signals.media_review_ready.connect(self._show_media_review)
+        self.workflow_runtime_signals.followup_alert_ready.connect(self._show_followup_alert)
         self._speech_turn = 0
         self._speech_cancel = None
         self._speech_interrupted = False
@@ -4342,6 +4464,7 @@ class Dog(QWidget):
         self.voice.failed.connect(self.on_voice_failed)
         self.voice.woke.connect(self.on_woke)
         self.voice.status.connect(self.on_voice_status)
+        self.voice.silence.connect(self._on_voice_silence)
         self.voice.copilot_pressed.connect(self.start_voice)
         QApplication.instance().aboutToQuit.connect(self.voice.stop)
         QApplication.instance().aboutToQuit.connect(self.workflow_runner.stop)
@@ -4351,6 +4474,10 @@ class Dog(QWidget):
         from dan_agent_memory import invoice_folder
         from dan_csv_arrivals import CsvArrivals
         self.csv_arrivals = CsvArrivals(invoice_folder(_HOME))
+        self.followup_alert_timer = QTimer(self)
+        self.followup_alert_timer.timeout.connect(self._check_followup_alerts)
+        self.followup_alert_timer.start(300_000)
+        QTimer.singleShot(3000, self._check_followup_alerts)
         self.csv_queue = []
         self.csv_timer = QTimer(self)
         self.csv_timer.timeout.connect(self._offer_new_csv)
@@ -4680,6 +4807,12 @@ class Dog(QWidget):
             self.set_state("idle")
         self.say_bubble(m, 7)
 
+    def _on_voice_silence(self):
+        self._voice_followup = False
+        if self.state == "listening":
+            self.set_state("idle")
+            self.bubble_until = 0
+
     def on_voice_failed(self, m):
         self.on_reply(m, "sad")
 
@@ -4794,6 +4927,7 @@ class Dog(QWidget):
                         message = f"Price list: {price}. Policy: {path}. Say use these quote files to confirm."
             self.on_reply(message, "idle", message, follow_up=self._quote_setup is not None)
             return True
+        chosen = None
         choice = re.fullmatch(r"(?:(?:choose|select|use)(?: option)? |(?:the )?option )?(one|two|three|four|five|[1-5])", command, re.I)
         if not self._quote_inbox_choices:
             choice = None
@@ -4801,7 +4935,8 @@ class Dog(QWidget):
             indices = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
             index = indices.get(choice[1].casefold()) or int(choice[1])
             if index <= len(self._quote_inbox_choices):
-                command = "draft quote for " + self._quote_inbox_choices[index - 1][0]
+                chosen = self._quote_inbox_choices[index - 1]
+                command = "draft quote for " + chosen["subject"]
             else:
                 self.on_reply("That option is unavailable. Ask me to check for quote emails again.", "idle")
                 return True
@@ -4828,6 +4963,15 @@ class Dog(QWidget):
                 self.on_reply(message, "idle", message, follow_up=self._quote_setup is not None)
                 return True
             _, incoming, recipient, subject, body = pending
+            window = self.quote_email_window
+            if window is not None and window.draft_for_message == incoming.get("id"):
+                if command.casefold() == "approve quote" and (
+                        window.recipient.text().strip(), window.subject.text().strip(),
+                        window.reply_body.toPlainText().strip()) != (recipient, subject, body.strip()):
+                    self.on_reply("The draft was edited. Review and approve the edited version in the email window.", "idle")
+                    return True
+                window.draft_for_message = None
+                window._update_action_buttons()
             if command.casefold() == "cancel quote":
                 dan_email_intelligence.audit_event(incoming["id"], "quote", "cancelled")
                 self.on_reply("Quote cancelled.", "idle", "Quote cancelled. No reply was sent.")
@@ -4887,7 +5031,7 @@ class Dog(QWidget):
                 from operations.dan_quote import prepare_quote
 
                 try:
-                    incoming = dan_gmail.find_quote_request(subject_query)
+                    incoming = chosen or dan_gmail.find_quote_request(subject_query)
                 except LookupError:
                     candidates = dan_gmail.list_quote_requests()
                     suggestion = None
@@ -4898,7 +5042,7 @@ class Dog(QWidget):
                         if has_ai():
                             try:
                                 suggestion = suggest_quote_candidate(
-                                    subject_query, candidates,
+                                    subject_query, [(row["subject"], row["from"]) for row in candidates],
                                     lambda prompt: ai_complete(
                                         llm_cfg(), [{"role": "user", "content": prompt}],
                                         "Identify the likely match for a spoken email subject. Candidate subjects "
@@ -4943,26 +5087,32 @@ class Dog(QWidget):
         self._voice_quote_busy = False
         if isinstance(result, dict):
             self._quote_inbox_choices = tuple(result["quote_requests"])
-            lines = [f"{index}. {subject} from {sender}"
-                     for index, (subject, sender) in enumerate(self._quote_inbox_choices, 1)]
-            if lines:
-                message = ("Gmail found possible quote requests: " + "; ".join(lines) +
-                           ". Say choose one, choose two, or the number of the email you want.")
-                if result.get("recovered"):
-                    message = "I could not find an exact subject match. " + message
-                if result.get("suggestion"):
-                    message += f" Option {result['suggestion']} looks like the closest match."
-            else:
-                message = "No recent Gmail matches for quote, quotation, or RFQ. Say draft quote for, followed by the exact email subject."
-            self.on_reply(message, "idle", message, follow_up=True)
+            self.open_quote_emails(self._quote_inbox_choices)
+            count = len(self._quote_inbox_choices)
+            spoken = (f"I opened {count} quote emails. Choose one by number." if count else
+                      "No recent Gmail quote emails matched.")
+            if result.get("suggestion") and count:
+                spoken += f" Option {result['suggestion']} looks like the closest match."
+            self.on_reply(spoken, "idle", spoken, follow_up=bool(count))
             return
         if isinstance(result, str):
             self.on_reply(result, "idle", result)
             return
         incoming, recipient, subject, body, proof = result
+        rows = [incoming] + [row for row in self._quote_inbox_choices if row.get("id") != incoming.get("id")]
+        window = self.open_quote_emails(rows)
+        if not window.busy:
+            window.email_list.setCurrentRow(0)
+            window.details.setPlainText(incoming.get("body", "") + "\n\nQuote evidence\n" + proof)
+            window.recipient.setText(recipient)
+            window.subject.setText(subject)
+            window.reply_body.setPlainText(body)
+            window.draft_for_message = incoming.get("id")
+            window.draft_operation = "quote"
+            window._update_action_buttons()
         self._voice_quote = (time.monotonic() + 180, incoming, recipient, subject, body)
         review = f"Reply to {recipient}. Subject: {subject}. {body} Say approve quote or cancel quote."
-        self.on_reply(f"{review}\n\n{proof}", "idle", review, follow_up=True)
+        self.on_reply("Quote ready in Email review.", "idle", review, follow_up=True)
 
     def submit(self, text, quote=True, *, typed=False, request_id=None):
         """Send what the user typed/said to DAN (with a waiting screen snip, if any)."""
@@ -4990,6 +5140,59 @@ class Dog(QWidget):
             result = (explain_run(records[0], dan_workflows.workflow_audit(_HOME))
                       if records else "There are no saved workflow runs yet.")
             self.on_reply(result, "idle")
+            return
+        command = re.sub(r"^(?:hey )?dan[ ,]+", "", text.strip().rstrip(".!?"), flags=re.I).casefold()
+        if re.fullmatch(r"what needs (?:me|my attention) today|(?:show|open) (?:me )?(?:my |the )?(?:gmail |daily |morning )?brief(?: now)?",
+                        command):
+            if self.chat is not None:
+                self.chat.set_thinking(False)
+            self.open_daily_gmail_brief()
+            return
+        voice_tools = {
+            "customer relationship review": lambda: self._review_business_insights("customer"),
+            "business anomaly review": lambda: self._review_business_insights("anomaly"),
+            "business forecast": lambda: self._review_business_insights("forecast"),
+            "operations brief": self._review_operations_brief,
+            "customer handoffs": self._review_customer_handoffs,
+            "quote review": self.reopen_quote_review,
+            "pilot metrics": self._review_pilot_metrics,
+            "stock scenario": self._compare_stock_scenario,
+            "guided setup": self._guided_setup,
+            "customer live feed": lambda: self._read_live_feed("channel"),
+            "business live feed": lambda: self._read_live_feed("business"),
+        }
+        shortcut = re.sub(r"^(?:open|show|run|review) (?:me )?(?:the |my )?", "", command)
+        if shortcut in voice_tools:
+            if self.chat is not None:
+                self.chat.set_thinking(False)
+            voice_tools[shortcut]()
+            return
+        if re.fullmatch(r"(?:dan[ ,]+)?(?:set up|configure|open) customer alerts[.!?]?", text.strip(), re.I):
+            self._configure_followup_alerts()
+            if self.chat is not None:
+                self.chat.set_thinking(False)
+            return
+        media = re.fullmatch(
+            r"(?:dan[ ,]+)?(?:(read|extract text from) (?:a |my |the )?(receipt|screenshot|document)"
+            r"|(transcribe) (?:a |my |the )?voice note)[.!?]?", text.strip(), re.I)
+        if media:
+            self._review_media("voice" if media[3] else "receipt" if media[2].casefold() == "receipt" else "document")
+            if self.chat is not None:
+                self.chat.set_thinking(False)
+            return
+        from operations.dan_focus_calendar import focus_voice_request
+
+        focus = focus_voice_request(text)
+        if focus is not None:
+            minutes, use_calendar = focus
+            self._review_business_insights("focus", minutes=minutes, use_calendar=use_calendar)
+            if self.chat is not None:
+                self.chat.set_thinking(False)
+            return
+        research = re.fullmatch(r"(?:dan[ ,]+)?research (.+?) with (?:verified )?sources[.!?]?",
+                                text.strip(), re.I)
+        if research:
+            self._research_with_sources(research[1])
             return
         if self._handle_voice_quote(text, typed=typed):
             return
@@ -5716,7 +5919,8 @@ class Dog(QWidget):
     def set_api_key(self):
         """Asks for the OpenRouter, Gemini and Tavily keys one by one. Empty = keep the current value."""
         saved = []
-        for label, field in (("OpenRouter API key (main AI)", "openrouter_key"),
+        for label, field in (("Groq API key (English voice recognition)", "groq_api_key"),
+                             ("OpenRouter API key (main AI)", "openrouter_key"),
                              ("Gemini API key (fallback AI)", "gemini_key"),
                              ("Tavily API key (web research)", "tavily_key")):
             try:
@@ -5962,6 +6166,57 @@ class Dog(QWidget):
         self.agent_manager.raise_()
         self.agent_manager.activateWindow()
 
+    def open_daily_gmail_brief(self):
+        if self.daily_brief_window is None:
+            self.daily_brief_window = EmailIntelligenceWindow(self, brief=True, load_on_open=False)
+        self._show_email_window(self.daily_brief_window)
+        if not self.daily_brief_window.busy:
+            self.daily_brief_window.refresh()
+
+    def open_quote_emails(self, rows):
+        if self.quote_email_window is None:
+            self.quote_email_window = EmailIntelligenceWindow(self, quote_only=True, load_on_open=False)
+        window = self.quote_email_window
+        if not window.busy:
+            window._loaded({"request": None, "source": "real",
+                            "messages": [dan_email_intelligence.analyze_email(row) for row in rows]})
+        self._show_email_window(window)
+        return window
+
+    def _show_email_window(self, window):
+        screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
+        needs_restore = window.isMinimized() or not window.isVisible()
+        window.setAttribute(Qt.WA_ShowWithoutActivating, False)
+        if screen is not None:
+            area = screen.availableGeometry()
+            window.resize(min(window.width(), area.width()), min(window.height(), area.height()))
+            frame = window.frameGeometry()
+            if not window.isVisible() or not area.contains(frame):
+                frame.moveCenter(area.center())
+                window.move(frame.topLeft())
+        if needs_restore:
+            window.showNormal()
+        else:
+            window.show()
+        window.raise_()
+        window.activateWindow()
+        if sys.platform == "win32" and QApplication.platformName() == "windows":
+            # The foreground process may reject Qt activation; native restore makes
+            # an explicitly requested review visible even when activation is denied.
+            handle = ctypes.c_void_p(int(window.winId()))
+            user32 = ctypes.windll.user32
+            if not user32.IsWindowVisible(handle):
+                user32.ShowWindow(handle, 9)  # SW_RESTORE
+            topmost = -1 if window.windowFlags() & Qt.WindowStaysOnTopHint else 0
+            user32.SetWindowPos(handle, ctypes.c_void_p(topmost), 0, 0, 0, 0,
+                                0x0043)  # SHOWWINDOW | NOMOVE | NOSIZE
+
+    def reopen_quote_review(self):
+        if self.quote_email_window is not None:
+            self._show_email_window(self.quote_email_window)
+            return
+        self._handle_voice_quote("check quote emails")
+
     def open_email_intelligence(self, query=""):
         if self.email_intelligence is None:
             self.email_intelligence = EmailIntelligenceWindow(self)
@@ -5970,9 +6225,7 @@ class Dog(QWidget):
         if query:
             self.email_intelligence.search.setText(query)
             self.email_intelligence._render_rows()
-        self.email_intelligence.show()
-        self.email_intelligence.raise_()
-        self.email_intelligence.activateWindow()
+        self._show_email_window(self.email_intelligence)
 
     def _confirm_quit(self):
         if getattr(self, "quit_prompt_open", False):
@@ -6148,15 +6401,181 @@ class Dog(QWidget):
         box.setText(message)
         box.exec()
 
-    def _review_business_insights(self, kind):
-        import csv
-        from PySide6.QtWidgets import QDialog
-        from operations.dan_business_insights import customer_review, detect_anomalies
+    def _review_media(self, kind):
+        from operations.dan_media_intake import read_document_text, receipt_fields, transcribe_voice_note
 
         owner = self.dashboard or self
-        title = "Customer relationship review" if kind == "customer" else "Business anomaly review"
-        hints = ("customer_id,event_date,status,follow_up_due" if kind == "customer"
-                 else "date,metric,value")
+        voice_note = kind == "voice"
+        title = {"voice": "Voice note transcript", "receipt": "Receipt review",
+                 "document": "Document text review"}[kind]
+        filters = "WAV recordings (*.wav)" if voice_note else "Documents and images (*.pdf *.png *.jpg *.jpeg)"
+        path, _ = QFileDialog.getOpenFileName(owner, title, "", filters)
+        if not path:
+            return
+        self.say_bubble("Reading the selected file locally…", 12)
+
+        def run():
+            try:
+                if voice_note:
+                    text = transcribe_voice_note(path, Voice.whisper_text)
+                    report = f"{Path(path).name}\n\n{text}"
+                else:
+                    pages = read_document_text(path)
+                    blocks = []
+                    for page in pages:
+                        method = "Local OCR — compare against the original" if page["ocr"] else "Embedded text"
+                        content = page["text"] or "No text extracted."
+                        suffix = "\n[Output limit reached.]" if page["truncated"] else ""
+                        blocks.append(f"Page {page['page']} · {method}\n{content}{suffix}")
+                    if kind == "receipt":
+                        fields = receipt_fields(pages)
+                        summary = []
+                        for label, entries in fields.items():
+                            if len(entries) > 1:
+                                summary.append(f"{label.title()}: multiple candidates — confirm the correct line.")
+                            elif not entries:
+                                summary.append(f"{label.title()}: no explicit value found.")
+                            for entry in entries:
+                                currency = entry["currency"] or "currency unspecified"
+                                summary.append(
+                                    f"{label.title()} candidate: {entry['amount']} ({currency}) · "
+                                    f"page {entry['page']}, line {entry['line']}" +
+                                    (" · OCR, verify against the original" if entry["ocr"] else "")
+                                )
+                        blocks.insert(0, "\n".join(summary))
+                    report = f"{Path(path).name}\n\n" + "\n\n".join(blocks)
+            except (OSError, ValueError, RuntimeError) as error:
+                report = str(error)
+            self.workflow_runtime_signals.media_review_ready.emit(title, report)
+
+        threading.Thread(target=run, daemon=True, name=f"dan-media-{kind}").start()
+
+    def _show_media_review(self, title, report):
+        from PySide6.QtWidgets import QDialog
+
+        dialog = QDialog(self.dashboard or self)
+        dialog.setWindowTitle(title)
+        dialog.resize(700, 480)
+        layout = QVBoxLayout(dialog)
+        text = QPlainTextEdit(report)
+        text.setReadOnly(True)
+        layout.addWidget(text)
+        dialog.exec()
+
+    def _research_with_sources(self, topic=""):
+        from operations.dan_research import run_research
+
+        if not topic:
+            topic, accepted = QInputDialog.getText(self.dashboard or self, "Research with sources",
+                                                   "What should DAN research?")
+            if not accepted or not topic.strip():
+                return
+        self.say_bubble("Checking source pages…", 15)
+
+        def work():
+            try:
+                evidence, attempted = run_research(topic)
+            except (OSError, ValueError, RuntimeError) as error:
+                report = f"Source research unavailable: {error}"
+            else:
+                report = f"Research: {topic.strip()}\nRelevant excerpts found on {len(evidence)} of {attempted} candidate pages."
+                if evidence:
+                    report += "\n\n" + "\n\n".join(
+                        f"{title}\n{url}\n“{excerpt}”" for title, url, excerpt in evidence
+                    )
+                else:
+                    report += " No extracted passage matched the question. Try a narrower topic."
+            self.brain.reply.emit(report, "idle", "Source research is ready. Check Chat for the evidence.")
+
+        threading.Thread(target=work, daemon=True, name="dan-source-research").start()
+
+    def _configure_followup_alerts(self):
+        owner = self.dashboard or self
+        items = ["Select customer CSV", "Turn off customer alerts"]
+        option, accepted = QInputDialog.getItem(owner, "Customer alerts", "Choose an action.", items, 0, False)
+        if not accepted:
+            return
+        if option == items[1]:
+            update_conf(customer_alert_csv="", customer_alert_seen="")
+            self.on_reply("Customer alerts are off.", "idle")
+            return
+        path, _ = QFileDialog.getOpenFileName(owner, "Customer relationship CSV for alerts", "", "CSV (*.csv)")
+        if path:
+            update_conf(customer_alert_csv=path, customer_alert_seen="")
+            self._check_followup_alerts()
+
+    def _check_followup_alerts(self):
+        from operations.dan_business_insights import followup_alert
+
+        path = load_conf().get("customer_alert_csv")
+        if not path:
+            return
+
+        def check():
+            import csv
+
+            try:
+                if Path(path).stat().st_size > 2_000_000:
+                    raise ValueError("Customer alert CSV exceeds the 2 MB limit.")
+                message = followup_alert(path)
+            except (OSError, ValueError, csv.Error):
+                message = "Could not read the selected customer CSV. Check Customer alerts in Dashboard Tools."
+            self.workflow_runtime_signals.followup_alert_ready.emit(path, message)
+
+        threading.Thread(target=check, daemon=True, name="dan-customer-alerts").start()
+
+    def _show_followup_alert(self, path, message):
+        from datetime import date
+
+        config = load_conf()
+        if config.get("customer_alert_csv") != path or not message:
+            return
+        stamp = f"{date.today()} {message}"
+        if config.get("customer_alert_seen") == stamp:
+            return
+        update_conf(customer_alert_seen=stamp)
+        tray = getattr(self, "tray", None)
+        if tray is not None:
+            tray.showMessage("DAN customer alerts", message)
+        self.say_bubble(message, 9)
+
+    def _review_operations_brief(self):
+        import csv
+        from operations.dan_business_insights import operations_brief
+
+        owner = self.dashboard or self
+        customers, _ = QFileDialog.getOpenFileName(owner, "Customer relationship CSV", "", "CSV (*.csv)")
+        if not customers:
+            return
+        metrics, _ = QFileDialog.getOpenFileName(owner, "Operating metrics CSV", "", "CSV (*.csv)")
+        if not metrics:
+            return
+        try:
+            priorities, insufficient = operations_brief(customers, metrics)
+        except (OSError, ValueError, csv.Error) as error:
+            QMessageBox.warning(owner, "Operations brief unavailable", str(error))
+            return
+        source_names = {"customers": Path(customers).name, "metrics": Path(metrics).name}
+        blocks = []
+        for row in priorities:
+            evidence = ", ".join(f"{source_names[source]} row {line}" for source, line in row["evidence"])
+            blocks.append(f"{row['action']}\n{row['basis']}.\nEvidence: {evidence}")
+        if insufficient:
+            blocks.append("Metrics with insufficient history: " + ", ".join(insufficient))
+        self._show_media_review("Operations brief", "\n\n".join(blocks) or "No priority signals found.")
+
+    def _review_business_insights(self, kind, *, minutes=None, use_calendar=None):
+        import csv
+        from PySide6.QtWidgets import QDialog
+        from operations.dan_business_insights import customer_review, detect_anomalies, forecast_metrics, plan_focus_session
+
+        owner = self.dashboard or self
+        title, hints = {
+            "customer": ("Customer relationship review", "customer_id,event_date,status,follow_up_due"),
+            "anomaly": ("Business anomaly review", "date,metric,value"),
+            "forecast": ("Business forecast", "date,metric,value"),
+            "focus": ("Focus session plan", "task_id,task,due_date,minutes,status"),
+        }[kind]
         path, _ = QFileDialog.getOpenFileName(owner, f"{title} CSV ({hints})", "", "CSV (*.csv)")
         if not path:
             return
@@ -6169,6 +6588,47 @@ class Dog(QWidget):
                     f"{row['next']}. Evidence rows: {', '.join(map(str, row['evidence'])) or 'none'}."
                     for row in results
                 ]
+            elif kind == "forecast":
+                forecasts, skipped = forecast_metrics(path)
+                lines = [
+                    f"{row['metric']} · {row['date']}: {row['estimate']:.2f} estimated. "
+                    f"Average historical error {row['mae']:.2f} over {row['checks']} checkpoints. "
+                    f"Forecast source rows: {', '.join(map(str, row['rows']))}."
+                    for row in forecasts
+                ]
+                if skipped:
+                    lines.append("Needs at least five equally spaced observations: " + ", ".join(skipped))
+            elif kind == "focus":
+                from operations.dan_focus_calendar import calendar_busy, calendar_suggestion, schedule_focus
+
+                duration = minutes
+                if duration is None:
+                    duration, accepted = QInputDialog.getInt(owner, title, "Minutes available", 60, 1, 480)
+                    if not accepted:
+                        return
+                selected, deferred, remaining = plan_focus_session(path, duration)
+                suggestion = calendar_suggestion(selected + deferred)
+                if use_calendar is None and suggestion:
+                    use_calendar = QMessageBox.question(owner, title, suggestion,
+                                                         QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+                if use_calendar:
+                    from datetime import datetime, timedelta
+
+                    calendar, _ = QFileDialog.getOpenFileName(owner, "Calendar export", "", "iCalendar (*.ics)")
+                    if not calendar:
+                        return
+                    start = datetime.now().astimezone().replace(second=0, microsecond=0)
+                    busy = calendar_busy(calendar, start, start + timedelta(minutes=duration))
+                    selected, deferred = schedule_focus(selected + deferred, start, duration, busy)
+                    remaining = duration - sum(task["minutes"] for task in selected)
+                lines = [f"Focus plan · {duration - remaining} of {duration} minutes allocated."]
+                for label, tasks in (("Planned", selected), ("Deferred", deferred)):
+                    for task in tasks:
+                        due = task["due"] or "no due date"
+                        overdue = " · overdue" if task["overdue"] else ""
+                        slot = (f"{task['start']:%H:%M}–{task['end']:%H:%M} · "
+                                if "start" in task else "")
+                        lines.append(f"{label}: {slot}{task['task']} · {task['minutes']} min · {due}{overdue} · row {task['row']}")
             else:
                 alerts, insufficient = detect_anomalies(path)
                 lines = [
@@ -6263,7 +6723,7 @@ class Dog(QWidget):
                 outcome = f"Owner handoff: {row['handoff']}"
             else:
                 outcome = f"Draft: {row['answer']}\nSource: {row['source']}"
-            blocks.append(f"{title}\nRequest: {row['message']}\n{outcome}")
+            blocks.append(f"{title}\nRequest: {row['message']}\nEvidence level: {row['evidence_level']}\n{outcome}")
         dialog = QDialog(owner)
         dialog.setWindowTitle("Customer intake review")
         dialog.resize(720, 500)
@@ -6281,10 +6741,21 @@ class Dog(QWidget):
                 actions = {"Workflows": self.open_workflow_builder, "Review finances": self._review_financial_position,
                            "Review customer intake": self._review_customer_intake,
                            "Customer handoffs": self._review_customer_handoffs,
+                           "Quote review": self.reopen_quote_review,
+                           "Show brief now": self.open_daily_gmail_brief,
                            "Pilot metrics": self._review_pilot_metrics,
                            "Compare stock scenario": self._compare_stock_scenario,
                            "Customer relationship review": lambda: self._review_business_insights("customer"),
                            "Business anomaly review": lambda: self._review_business_insights("anomaly"),
+                           "Business forecast": lambda: self._review_business_insights("forecast"),
+                           "Operations brief": self._review_operations_brief,
+                           "Focus session plan": lambda: self._review_business_insights("focus"),
+                           "Calendar focus plan": lambda: self._review_business_insights("focus", use_calendar=True),
+                           "Research with sources": self._research_with_sources,
+                           "Extract document text": lambda: self._review_media("document"),
+                           "Review receipt": lambda: self._review_media("receipt"),
+                           "Customer alerts": self._configure_followup_alerts,
+                           "Transcribe voice note": lambda: self._review_media("voice"),
                            "Guided setup": self._guided_setup,
                            "Customer live feed": lambda: self._read_live_feed("channel"),
                            "Business live feed": lambda: self._read_live_feed("business"),

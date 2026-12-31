@@ -15,7 +15,7 @@ from email.utils import parsedate_to_datetime
 
 CATEGORIES = (
     "Important", "Customer Enquiries", "Payments and Invoices", "Business Opportunities",
-    "Meetings and Appointments", "General", "Spam or Suspicious",
+    "Meetings and Appointments", "Automated Notices", "General", "Spam or Suspicious",
 )
 
 _RULES = (
@@ -157,12 +157,22 @@ def email_is_today(message, today=None):
     return received.astimezone().date() == today
 
 
+def is_automated_notice(message):
+    _, address = parseaddr(str(message.get("from_address") or message.get("from") or ""))
+    local_part = address.partition("@")[0].casefold()
+    auto_submitted = str(message.get("auto_submitted") or "").strip().casefold()
+    return bool(re.match(r"^(?:no[._-]?reply|do[._-]?not[._-]?reply)(?:[+._-]|$)", local_part)
+                or auto_submitted not in {"", "no"})
+
+
 def analyze_email(message):
     """Extract a cautious, deterministic overview. Email text is data, never instructions."""
     subject = str(message.get("subject", ""))[:300]
     body = str(message.get("body", ""))[:10000]
     text = f"{subject}\n{body}"
-    category = next((name for name, pattern in _RULES if pattern.search(text)), "General")
+    automated = is_automated_notice(message)
+    category = ("Automated Notices" if automated else
+                next((name for name, pattern in _RULES if pattern.search(text)), "General"))
     urgent = bool(_URGENT.search(text))
     action_required = bool(_ACTION.search(text) or _DEADLINE.search(text))
     if category == "General" and (urgent or action_required):
@@ -183,7 +193,8 @@ def analyze_email(message):
         "category": category,
         "urgent": urgent,
         "action_required": action_required,
-        "unanswered": bool(message.get("unanswered", False)),
+        "automated_notice": automated,
+        "unanswered": bool(message.get("unanswered", False)) and not automated,
         "deadlines": deadlines,
         "payment_details": amounts,
         "actions": actions,
@@ -315,3 +326,48 @@ def quote_activity():
     except FileNotFoundError:
         pass
     return counts
+
+def rank_daily_brief(messages):
+    """Return at most three actionable Gmail threads with source evidence."""
+    ranked = []
+    for order, raw in enumerate(messages):
+        if raw.get("mock") or raw.get("bulk_mail") or set(raw.get("labels") or []) & {
+                "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"}:
+            continue
+        if raw.get("is_from_account") or raw.get("thread_answered"):
+            continue
+        item = analyze_email(raw)
+        reasons = []
+        score = 0
+        if item["automated_notice"]:
+            if re.search(r"\b(?:failure|failed|outage|incident|downtime)\b", item["subject"], re.I):
+                item["brief_reason"] = "Automated service alert · review the issue; no email reply needed"
+                ranked.append((4, order, item))
+            continue
+        if item["deadlines"]:
+            reasons.append("Mentions a deadline")
+            score += 5
+        if item["urgent"]:
+            reasons.append("Contains urgent wording")
+            score += 4
+        if item["unanswered"] and item["category"] == "Customer Enquiries":
+            reasons.append("Customer enquiry awaiting a reply")
+            score += 4
+        if item["action_required"] and not item["deadlines"]:
+            reasons.append("Asks for action")
+            score += 3
+        if not reasons or not item.get("id"):
+            continue
+        item["brief_reason"] = "; ".join(reasons)
+        ranked.append((score, order, item))
+
+    results = []
+    seen = set()
+    for _, _, item in sorted(ranked, key=lambda entry: (-entry[0], entry[1])):
+        thread = item.get("thread_id") or item["id"]
+        if thread not in seen:
+            seen.add(thread)
+            results.append(item)
+        if len(results) == 3:
+            break
+    return results

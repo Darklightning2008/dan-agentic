@@ -110,15 +110,15 @@ class QuoteTests(unittest.TestCase):
 
         dog = Mock(_quote_setup=None, _voice_quote=None, _voice_quote_busy=False)
         with patch.object(dan_ui.dan_gmail, "list_quote_requests",
-                          return_value=[("Actual quote", "owner@example.test")]) as search, \
+                          return_value=[{"subject": "Actual quote", "from": "owner@example.test"}]) as search, \
                 patch.object(dan_ui.threading, "Thread") as worker:
             self.assertTrue(dan_ui.Dog._handle_voice_quote(
                 dog, "Hey Dan, can you see if I have any new code emails in my inbox?"))
             worker.call_args.kwargs["target"]()
             search.assert_called_once()
             dog.workflow_runtime_signals.voice_quote_ready.emit.assert_called_once_with(
-                {"quote_requests": [("Actual quote", "owner@example.test")]})
-        dan_ui.Dog._voice_quote_ready(dog, {"quote_requests": [("Actual quote", "owner@example.test")]})
+                {"quote_requests": [{"subject": "Actual quote", "from": "owner@example.test"}]})
+        dan_ui.Dog._voice_quote_ready(dog, {"quote_requests": [{"subject": "Actual quote", "from": "owner@example.test"}]})
         self.assertTrue(dan_ui.Dog._handle_voice_quote(dog, "yes", typed=True))
         self.assertIn("Choose a result", dog.on_reply.call_args.args[0])
 
@@ -153,3 +153,30 @@ class QuoteTests(unittest.TestCase):
                     value=json.dumps({"note": "Ask for a purchase order", "source": "fixture"}))
             self.assertEqual(customer_note(folder, "One@Example.test"), "Ask for a purchase order")
             self.assertEqual(customer_note(folder, "two@example.test"), "")
+
+    def test_quote_search_excludes_bulk_and_non_quote_and_deduplicates_threads(self):
+        from unittest.mock import Mock, patch
+        import dan_gmail
+
+        def message(subject, thread, extra=(), labels=()):
+            headers = [{"name": "Subject", "value": subject}, {"name": "From", "value": "test@example.test"}]
+            headers.extend({"name": name, "value": value} for name, value in extra)
+            return {"threadId": thread, "payload": {"headers": headers}, "labelIds": labels}
+
+        service = Mock()
+        api = service.users().messages()
+        api.list.return_value.execute.return_value = {"messages": [{"id": str(i)} for i in range(5)]}
+        api.get.return_value.execute.side_effect = [
+            message("Win a laptop", "promo"),
+            message("Quote giveaway", "bulk", [("List-Unsubscribe", "fixture")]),
+            message("Quote test", "real"),
+            message("Re: Quote test", "real"),
+            message("Quote discount", "promo2", labels=["CATEGORY_PROMOTIONS"]),
+        ]
+        with patch.object(dan_gmail, "_service", return_value=service):
+            rows = dan_gmail.list_quote_requests()
+        self.assertEqual([row["id"] for row in rows], ["2"])
+        query = api.list.call_args.kwargs["q"]
+        self.assertIn("-category:promotions", query)
+        self.assertIn("subject:quote", query)
+        self.assertNotIn("is:unread", query)

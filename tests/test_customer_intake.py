@@ -24,6 +24,8 @@ class IntakeTests(unittest.TestCase):
             results = review_intake(inbox, knowledge)
             self.assertEqual([row["answer"] for row in results], ["14 days", "14 days", "", "", ""])
             self.assertEqual(results[0]["source"], "faq.csv row 2")
+            self.assertEqual(results[0]["evidence_level"], "Exact approved match")
+            self.assertEqual(results[3]["evidence_level"], "Owner verification required")
             self.assertIn("requested a person", results[2]["handoff"])
             self.assertIn("No approved answer", results[3]["handoff"])
             self.assertIn("Multiple approved answers", results[4]["handoff"])

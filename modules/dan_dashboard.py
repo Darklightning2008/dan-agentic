@@ -147,11 +147,15 @@ class Dashboard(QWidget):
         form.setContentsMargins(26, 22, 26, 22)
         for category, names in (
             ("Operations", ("Workflows", "Review finances", "Compare bank export")),
-            ("Customer requests", ("Email Intelligence", "Review customer intake", "Customer handoffs")),
-            ("Business intelligence", ("Customer relationship review", "Business anomaly review")),
-            ("Analysis", ("Compare stock scenario", "Pilot metrics", "Find invoice email")),
+            ("Email", ("Show brief now", "Email Intelligence", "Quote review")),
+            ("Customer requests", ("Review customer intake", "Customer handoffs")),
+            ("Business intelligence", ("Customer relationship review", "Business anomaly review", "Business forecast")),
+            ("Productivity", ("Focus session plan", "Calendar focus plan", "Research with sources")),
+            ("Analysis", ("Operations brief", "Compare stock scenario", "Pilot metrics", "Find invoice email")),
             ("Build", ("Agent Studio", "Coding assistant", "Project Builder")),
             ("Files and web", ("Open website", "Screenshot", "Convert documents")),
+            ("Media intake", ("Extract document text", "Review receipt", "Transcribe voice note")),
+            ("Alerts", ("Customer alerts",)),
             ("Connections", ("Guided setup", "Sign in with Google", "API keys", "Local AI")),
             ("Live feeds", ("Customer live feed", "Business live feed")),
             ("Voice", ("Listen now", "Calibrate microphone", "Toggle wake word")),
