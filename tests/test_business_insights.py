@@ -45,3 +45,70 @@ class BusinessInsightsTests(unittest.TestCase):
             self.assertEqual(project["checks"], ["main.py: Python compilation passed"])
         with self.assertRaisesRegex(ValueError, "missing local asset"):
             check_project([("index.html", '<script src="missing.js"></script>')])
+
+    def test_forecast_uses_only_prior_observations_for_backtest(self):
+        from operations.dan_business_insights import forecast_metrics
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "metrics.csv")
+            path.write_text("date,metric,value\n" +
+                            "".join(f"2025-01-{day:02},orders,{day * 10}\n" for day in range(1, 6)))
+            forecasts, skipped = forecast_metrics(path)
+            self.assertEqual(skipped, [])
+            self.assertEqual(forecasts[0]["estimate"], 40)
+            self.assertEqual(forecasts[0]["mae"], 20)
+            self.assertEqual(forecasts[0]["date"], date(2025, 1, 6))
+            self.assertEqual(forecasts[0]["rows"], [4, 5, 6])
+            path.write_text(path.read_text().replace("2025-01-05", "2025-01-07"))
+            self.assertEqual(forecast_metrics(path), ([], ["orders"]))
+
+    def test_focus_plan_keeps_overdue_work_visible_when_it_does_not_fit(self):
+        from operations.dan_business_insights import plan_focus_session
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "tasks.csv")
+            path.write_text("task_id,task,due_date,minutes,status\n"
+                            "large,Write report,2025-01-01,90,open\n"
+                            "small,Read report,2025-01-03,20,open\n"
+                            "finished,Collect data,2025-01-01,10,done\n")
+            selected, deferred, unused = plan_focus_session(path, 30, date(2025, 1, 2))
+            self.assertEqual([row["id"] for row in selected], ["small"])
+            self.assertEqual([row["id"] for row in deferred], ["large"])
+            self.assertTrue(deferred[0]["overdue"])
+            self.assertEqual(unused, 10)
+
+    def test_followup_alert_flags_open_due_dates_and_excludes_resolved(self):
+        from operations.dan_business_insights import followup_alert
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "customers.csv")
+            path.write_text("customer_id,event_date,status,follow_up_due\n"
+                            "private-a,2025-01-01,open,2025-01-03\n"
+                            "private-b,2025-01-02,open,2025-01-05\n"
+                            "private-c,2025-01-02,resolved,2025-01-03\n"
+                            "private-d,2025-01-02,escalated,2025-01-08\n")
+            result = followup_alert(path, date(2025, 1, 5))
+            self.assertIn("1 overdue, 1 due today, and 1 escalated", result)
+            self.assertNotIn("private-", result)
+            path.write_text("customer_id,event_date,status,follow_up_due\n"
+                            "customer,2025-01-02,resolved,2025-01-03\n")
+            self.assertEqual(followup_alert(path, date(2025, 1, 5)), "")
+
+    def test_operations_brief_links_customer_and_metric_evidence(self):
+        from operations.dan_business_insights import operations_brief
+
+        with tempfile.TemporaryDirectory() as directory:
+            customers = Path(directory, "customers.csv")
+            metrics = Path(directory, "metrics.csv")
+            customers.write_text("customer_id,event_date,status,follow_up_due\n"
+                                 "A,2025-01-01,open,2025-01-03\n"
+                                 "B,2025-01-01,resolved,2025-01-03\n")
+            metrics.write_text("date,metric,value\n" +
+                               "".join(f"2025-01-{day:02},returns,{10 if day < 5 else 20}\n"
+                                       for day in range(1, 6)))
+            priorities, insufficient = operations_brief(customers, metrics, date(2025, 1, 5))
+            self.assertEqual(insufficient, [])
+            self.assertEqual(len(priorities), 2)
+            self.assertEqual(priorities[0]["evidence"], [("customers", 2)])
+            self.assertEqual(priorities[1]["evidence"][0], ("metrics", 6))
+            self.assertIn("confirm the cause", priorities[1]["basis"])

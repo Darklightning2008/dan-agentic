@@ -72,3 +72,12 @@ class VoiceOperationsTests(unittest.TestCase):
         Dog._on_speech_finished(dog, 1, True)
         dog.start_voice.assert_called_once()
         dog.voice.continue_once.assert_not_called()
+
+    def test_business_tools_accept_spoken_shortcuts(self):
+        dog = Mock(chat=None, chat_log=[])
+        Dog.submit(dog, "Dan, open operations brief.")
+        dog._review_operations_brief.assert_called_once()
+        Dog.submit(dog, "Show me my business forecast.")
+        dog._review_business_insights.assert_called_once_with("forecast")
+        Dog.submit(dog, "Open customer handoffs")
+        dog._review_customer_handoffs.assert_called_once()

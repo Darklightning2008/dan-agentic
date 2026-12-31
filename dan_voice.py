@@ -35,6 +35,7 @@ from dan_core import (
     _HOME,
     load_conf,
     noisereduce,
+    read_api_secret,
     update_conf,
     webrtcvad,
 )
@@ -231,6 +232,7 @@ class Voice(QObject):
     woke = Signal(bool)                # started listening (True = by wake word)
     status = Signal(str)               # silent notices (bubble only)
     copilot_pressed = Signal()
+    silence = Signal()
 
     def __init__(self):
         super().__init__()
@@ -530,17 +532,16 @@ class Voice(QObject):
     def _record(self, st, by_wake):
         cf = load_conf()
         block_secs = self.BLOCK / SR
-        end_silence = max(3, int(round(float(cf.get("silence_secs", 0.8)) / block_secs)))
+        end_silence = math.ceil(max(1.2, float(cf.get("silence_secs", 1.2))) / block_secs)
         start_wait = max(1, int(float(cf.get("listen_secs", 10)) / block_secs))
         max_blocks = max(1, int(float(cf.get("max_command_secs", 30)) / block_secs))
         while time.time() < self.suppress_until:
             st.read(self.BLOCK)
 
-        pre, noise_blocks = deque(maxlen=6), deque(maxlen=40)
+        pre, noise_blocks = deque(maxlen=9), deque(maxlen=40)
         frames, speech_levels = [], []
         started = False
         loud_run = quiet_run = voiced = blocks_read = 0
-        speech_peak = self.floor_db if self.floor_db is not None else -100.0
 
         if by_wake:
             held, gap = [], 0
@@ -564,7 +565,6 @@ class Voice(QObject):
                         speech_levels.append(db)
                         voiced += 1
                 started = True
-                speech_peak = max(speech_levels) if speech_levels else speech_peak
 
         while blocks_read < max_blocks:
             data, _ = st.read(self.BLOCK)
@@ -572,9 +572,6 @@ class Voice(QObject):
             db = band_db(block)
             speech = self._is_speech(block, db, started)
             blocks_read += 1
-
-            if started and speech and db < speech_peak - 22:
-                speech = False
 
             if not started:
                 pre.append(block)
@@ -589,16 +586,14 @@ class Voice(QObject):
                     pre.clear()
                     started, voiced, quiet_run = True, loud_run, 0
                     speech_levels.append(db)
-                    speech_peak = db
                 elif blocks_read >= start_wait:
-                    return self.status.emit("I didn't hear a command.")
+                    return self.silence.emit()
             else:
                 frames.append(block)
                 if speech:
                     voiced += 1
                     quiet_run = 0
                     speech_levels.append(db)
-                    speech_peak = max(speech_peak - 0.02, db)
                 else:
                     quiet_run += 1
                 if quiet_run >= end_silence:
@@ -607,17 +602,17 @@ class Voice(QObject):
                     frames, speech_levels = [], []
                     started, loud_run, quiet_run, voiced = False, 0, 0, 0
 
-        if not started or not frames:
-            return self.status.emit("I didn't hear a command.")
-        trim = max(0, quiet_run - 3)
+        if not started or not frames or voiced < 4:
+            return self.silence.emit()
+        trim = max(0, quiet_run - 5)
         if trim:
             del frames[-trim:]
         raw = np.concatenate(frames)
         if raw.size < SR * 0.3:
-            return self.status.emit("I didn't hear a command.")
+            return self.silence.emit()
 
         noise_clip = np.concatenate(list(noise_blocks)) if len(noise_blocks) >= 4 else None
-        speech_level = float(np.percentile(speech_levels, 80)) if speech_levels else speech_peak
+        speech_level = float(np.percentile(speech_levels, 80)) if speech_levels else band_db(raw)
         floor = self.floor_db if self.floor_db is not None else speech_level
         snr = speech_level - float(floor)
         if float(np.sqrt(np.mean(raw.astype(np.float32) ** 2))) < 250 and not self._lowmic_warned:
@@ -649,13 +644,27 @@ class Voice(QObject):
 
     def _recognize(self, raw, noise_clip, snr_db, by_wake):
         errors = []
+        if not raw or not np.any(np.frombuffer(raw, dtype=np.int16)):
+            return self.silence.emit()
         try:
             audio = prepare_speech_audio(raw, noise_clip, snr_db)
             if not audio.size:
-                return self.status.emit("I didn't hear a command.")
+                return self.silence.emit()
             pcm = (audio * 32767).astype(np.int16)
         except Exception as e:
             return self.failed.emit("Audio cleanup failed: " + str(e)[:100])
+
+        try:
+            key = os.environ.get("GROQ_API_KEY") or read_api_secret("groq_api_key")
+            if key and load_conf().get("whisper_lang", "en") == "en":
+                from operations.dan_groq_speech import transcribe_command
+
+                text = transcribe_command(pcm.tobytes(), SR, key.strip())
+                if text:
+                    return self._deliver(text, by_wake)
+        except (OSError, RuntimeError, ValueError):
+            # The existing local recognizer handles provider errors and quota exhaustion.
+            pass
 
         try:
             text = Voice.whisper_text(audio)

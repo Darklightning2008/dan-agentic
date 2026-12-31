@@ -199,19 +199,24 @@ def _headers(raw_message):
             for entry in (raw_message.get("payload") or {}).get("headers", [])}
 
 
-def list_inbox(limit=50):
+def list_inbox(limit=50, *, brief=False):
     """Read a bounded recent inbox window and label conversations not answered by the account."""
     limit = max(1, min(int(limit), 100))
     service = _service()
     profile = service.users().getProfile(userId="me").execute()
     account = str(profile.get("emailAddress", "")).casefold()
-    listing = service.users().messages().list(
-        userId="me", q="in:inbox newer_than:90d", maxResults=limit
-    ).execute()
+    query = ("in:inbox newer_than:14d -category:promotions -category:social -category:forums"
+             if brief else "in:inbox newer_than:90d")
+    listing = service.users().messages().list(userId="me", q=query, maxResults=limit).execute()
     messages = []
     for item in listing.get("messages") or []:
         raw = service.users().messages().get(userId="me", id=item["id"], format="full").execute()
         headers = _headers(raw)
+        sender = email.utils.parseaddr(headers.get("from", ""))[1].casefold()
+        bulk = bool(headers.get("list-unsubscribe") or headers.get("list-id")
+                    or headers.get("precedence", "").strip().casefold() in {"list", "bulk"})
+        if brief and (bulk or account and sender == account):
+            continue
         messages.append({
             "id": str(item["id"]), "thread_id": str(raw.get("threadId", item.get("threadId", ""))),
             "from": headers.get("from", "Unknown sender")[:300],
@@ -220,7 +225,9 @@ def list_inbox(limit=50):
             "date": headers.get("date", "")[:120], "body": _body_from_payload(raw.get("payload") or {}),
             "snippet": str(raw.get("snippet", ""))[:500],
             "unread": "UNREAD" in (raw.get("labelIds") or []),
-            "labels": list(raw.get("labelIds") or []), "mock": False,
+            "labels": list(raw.get("labelIds") or []), "mock": False, "bulk_mail": bulk,
+            "is_from_account": bool(account and sender == account),
+            "auto_submitted": headers.get("auto-submitted", ""),
         })
 
     threads = {}
@@ -234,9 +241,12 @@ def list_inbox(limit=50):
         thread_messages = thread.get("messages") or []
         last_headers = _headers(thread_messages[-1]) if thread_messages else {}
         _, last_address = email.utils.parseaddr(last_headers.get("from", ""))
-        threads[thread_id] = bool(account and last_address.casefold() != account)
+        if account and last_address:
+            threads[thread_id] = last_address.casefold() != account
     for item in messages:
-        item["unanswered"] = threads.get(item["thread_id"], False)
+        needs_reply = threads.get(item["thread_id"])
+        item["unanswered"] = needs_reply is True
+        item["thread_answered"] = needs_reply is False
     return messages
 
 
@@ -408,20 +418,31 @@ def find_quote_request(subject):
     return matches[0]
 
 def list_quote_requests():
-    """Return recent inbox subjects and senders that match quote-related terms."""
-    service = _service()
-    messages = service.users().messages()
-    listing = messages.list(
-        userId="me", q="in:inbox newer_than:14d {quote quotation RFQ}", maxResults=5
-    ).execute()
+    """Return recent quote-subject matches, excluding bulk mail and duplicate threads."""
+    messages = _service().users().messages()
+    query = ("in:inbox newer_than:14d -category:promotions -category:social "
+             "-category:forums {subject:quote subject:quotation subject:rfq}")
+    listing = messages.list(userId="me", q=query, maxResults=20).execute(num_retries=1)
     results = []
+    seen_threads = set()
     for item in listing.get("messages") or []:
-        raw = messages.get(userId="me", id=item["id"], format="metadata",
-                           metadataHeaders=["Subject", "From"]).execute()
+        raw = messages.get(userId="me", id=item["id"], format="full").execute(num_retries=1)
         headers = _headers(raw)
-        if headers.get("subject"):
-            results.append((headers["subject"], headers.get("from", "Unknown sender")))
+        subject = headers.get("subject", "").strip()
+        thread = raw.get("threadId") or item.get("threadId") or item["id"]
+        if (thread in seen_threads or headers.get("list-unsubscribe") or headers.get("list-id")
+                or headers.get("precedence", "").casefold() in {"bulk", "list"}
+                or set(raw.get("labelIds") or []) & {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"}
+                or not re.search(r"\b(?:quote|quotation|rfq)s?\b", subject, re.I)):
+            continue
+        seen_threads.add(thread)
+        results.append({"id": item["id"], "thread_id": thread, "subject": subject,
+                        "from": headers.get("from", "Unknown sender"), "date": headers.get("date", ""),
+                        "body": _body_from_payload(raw.get("payload") or {}), "mock": False})
+        if len(results) == 5:
+            break
     return results
+
 
 def read_recent_subjects():
     """Read up to five Inbox headers for a user-requested inbox overview."""
@@ -435,3 +456,31 @@ def read_recent_subjects():
         results.append((headers.get("subject", "(no subject)")[:180],
                         headers.get("from", "Unknown sender")[:180]))
     return results
+
+def read_full_email(message_id):
+    """Read the selected message's original decoded MIME body without summarizing."""
+    import email.policy
+
+    if not isinstance(message_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", message_id):
+        raise ValueError("The Gmail message ID is invalid.")
+    response = _service().users().messages().get(
+        userId="me", id=message_id, format="raw"
+    ).execute(num_retries=1)
+    encoded = response.get("raw")
+    if response.get("id") != message_id or not isinstance(encoded, str) or not encoded:
+        raise RuntimeError("Gmail did not return the original content for the selected message.")
+    raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    original = email.message_from_bytes(raw, policy=email.policy.default)
+    body = original.get_body(preferencelist=("plain", "html"))
+    if body is None:
+        raise ValueError("This email has no readable text body.")
+    payload = body.get_payload(decode=True)
+    if not isinstance(payload, bytes):
+        raise ValueError("The original message body could not be decoded.")
+    try:
+        text = payload.decode(body.get_content_charset() or "utf-8")
+    except (LookupError, UnicodeError) as error:
+        raise ValueError("The original email character encoding could not be read without changing the text.") from error
+    return {"subject": str(original.get("Subject") or "(no subject)"),
+            "from": str(original.get("From") or "Unknown sender"),
+            "body": text, "html": body.get_content_type() == "text/html"}

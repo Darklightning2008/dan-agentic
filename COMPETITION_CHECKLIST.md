@@ -285,3 +285,43 @@ Roadmap items 27 and 28, inventory scenario baseline: Dashboard > Tools > Compar
 - Roadmap 22, Customer Relationship Intelligence. Dashboard > Tools > Customer relationship review accepts customer_id,event_date,status,follow_up_due. Use open, resolved or escalated status. The report sorts escalations and overdue follow-ups ahead of lower-priority accounts and identifies source rows. Cross-channel identity linking and live CRM synchronization remain open.
 - Roadmap 20, Business Anomaly Detection. Dashboard > Tools > Business anomaly review accepts date,metric,value. It compares the latest measurement with the median of up to seven preceding observations and reports the evidence rows. The threshold is the greater of 30 percent of the absolute baseline and three median absolute deviations. Fewer than five observations are reported as insufficient. Seasonal evaluation and background alerts remain open.
 - Roadmap 30, Autonomous Project Building and Testing. Project Builder compiles generated Python without executing it and checks HTML local asset references. It sends the first validation error back to the provider for one repair attempt and saves only a passing project. Runtime and acceptance tests remain open.
+
+### Forecast and personal productivity
+
+- Roadmap 19, Predictive Business Analytics. Dashboard > Tools > Business forecast accepts date,metric,value for equally spaced observations. It uses the last three values for a one-period estimate, reports a chronological backtest mean absolute error, and lists source rows. Untested seasonality and real pilot validation remain open.
+- Personal productivity. Dashboard > Tools > Focus session plan accepts task_id,task,due_date,minutes,status with open or done status. It fits tasks into a chosen time allowance in due-date order and keeps deferred and overdue tasks visible. The source file stays unchanged. Calendar synchronization and a full personal demo remain open.
+
+### Research and calendar-aware focus planning
+
+Dashboard > Tools > Research with sources, or ask Research [topic] with sources. With a Tavily key, DAN searches the public web, extracts up to five candidate pages, and displays relevant verbatim excerpts and their source URLs. Unretrieved pages and unsupported search snippets do not appear as evidence. Source attribution is verified against extracted text; independent fact corroboration remains open.
+
+Dashboard > Tools > Focus session plan can read an optional .ics calendar export. It schedules tasks only into uninterrupted free slots inside the selected time window and lists deferred tasks. The import is read-only. Use an expanded export with start and end timestamps; recurring rules and automatic calendar synchronization remain open.
+Voice access: say Plan my focus for 45 minutes, Plan my focus with my calendar, or Research [topic] with verified sources. DAN suggests a calendar export automatically when the open task list has an overdue or next-seven-day deadline. A separate Calendar focus plan is available under Dashboard Tools. Calendar review does not create or change events.
+
+### Local media intake
+
+- Dashboard > Tools > Extract document text, or say Read my receipt, Read my screenshot, or Read my document. Pick a PDF, PNG or JPEG. DAN reads embedded PDF text or uses local Tesseract OCR for image pages. Review page numbers and OCR markers against the source. The suite uses a real synthetic PDF and a stub for OCR. Live Tesseract and structured receipt parsing remain open.
+- Dashboard > Tools > Transcribe voice note, or say Transcribe my voice note. Select a mono or stereo PCM WAV up to five minutes. DAN uses its local Whisper model and displays the transcript for review. The suite validates a disposable WAV and stubs the recognizer. Live recognition on real notes and additional audio formats remain open.
+
+### Receipt fields and customer alerts
+
+- Dashboard > Tools > Review receipt, or say Read my receipt. An explicit subtotal, tax or total is shown as a candidate with page and extracted line. Conflicting candidates and OCR results require owner review. Currency is taken only from the matched label.
+- Dashboard > Tools > Customer alerts, or say Set up customer alerts. Select a customer relationship CSV with customer_id,event_date,status,follow_up_due. While DAN runs, it checks that file at startup and every five minutes, and shows a count for overdue, due-today and escalated requests. The same result is suppressed for the day. Turn alerts off in the same menu. Live tray delivery remains open.
+
+### Decision support and voice access
+
+Dashboard > Tools > Operations brief combines customer deadlines and escalations with operating metric anomalies. It cites rows from both exports and distinguishes recorded facts from statistical flags that need investigation. Intake review now labels exact approved matches and requests needing owner verification. These are evidence levels, not estimated probabilities.
+
+Say Open operations brief, Show business forecast, Open customer handoffs, Show pilot metrics, Open stock scenario, or Open guided setup. Customer relationship review, business anomaly review and both live feed views also have Open voice shortcuts. Select the relevant sources when prompted. Monetary budget caps, native production connectors, cross-app roles, and runtime project acceptance remain open.
+
+### Deadline feature 1 voice verification
+
+English command recognition uses Groq whisper-large-v3 when a key is configured. Open Dashboard > Tools > API keys and add the Groq key, or set GROQ_API_KEY before launching DAN. In Guided setup choose English. Local Faster Whisper remains the first fallback. Voice activity detection stays local, quiet captures dispatch no command, and capture allows at least 1.2 seconds of pause before ending.
+
+Run python -m unittest discover -s tests -p test_groq_voice.py -v. Fixtures cover the Groq WAV request, an inbox command, local fallback for a rate-limit error, silence, and capture across a short pause. On Windows, speak Any quote emails with a short pause before quote emails, check the transcript in Chat, then try silent capture and typed input. Live Groq and microphone testing require a configured key and a spoken test.
+Quote searches open a dedicated DAN Quote emails window and use quote-specific Gmail subjects, promotion and mailing-list filtering, and thread deduplication. The live read-only check returned one quote thread and included the existing test quote. The offscreen window check verified that no send is available without a draft.
+
+Deadline feature 2: say or type What needs me today? or select Dashboard > Tools > Show brief now. DAN checks a bounded recent inbox sample, excludes mailing lists, promotions, social mail, and threads it can identify as answered, and shows up to three actionable threads with why each was selected and its Gmail source message ID. Regression fixtures cover filtering, deduplication, ranking, and the voice entry route. Scheduled pop-up and unchanged full-message access are separate checklist items.
+Live read-only deadline feature 2 check sampled four recent Gmail messages and returned three ranked items with reasons and source IDs. No inbox contents were printed. Scheduled delivery and the original full-text viewer remain open.
+Daily brief follow-up: recognize no-reply and Auto-Submitted messages as automated notices. Keep service failures eligible as operational alerts but block reply and customer-note actions. Draft reply starts a safe acknowledgement directly for personal messages, or uses the configured quote sources for pricing requests. Tests verify the no-prompt draft and automated-alert behavior.
+Deadline feature 3: each Gmail brief item has Read full email. DAN retrieves that exact Gmail message on demand and shows its decoded original MIME text without shortening or whitespace cleanup. HTML-only messages are displayed as literal HTML text with a label. Fixtures verify per-row message IDs, untouched spaces and line breaks, and rejection of a mismatched Gmail response.
